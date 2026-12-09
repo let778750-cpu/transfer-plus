@@ -48,6 +48,13 @@ def main():
         entries += [(p,f'versions/{VERSION}/{folder}/{rel}') for p,rel in files(version/folder)]
     entries.append((ROOT/'scripts'/'install-runtime.ps1','install-runtime.ps1'))
     manifest={'version':VERSION,'files':[{'path':name,'sha256':sha(p),'bytes':p.stat().st_size} for p,name in entries]}
+    for folder in ('server', 'licenses'):
+        prefix = f'versions/{VERSION}/{folder}/'
+        staged = {row['path'][len(prefix):]: row['sha256'] for row in manifest['files']
+                  if row['path'].startswith(prefix)}
+        source = {name: sha(path) for path, name in files(ROOT / folder)}
+        if staged != source:
+            raise ValueError(f'Staged {folder} files differ from the source being released')
     inventory_code="import importlib.metadata as m,json; print(json.dumps(sorted([{'name':d.metadata['Name'],'version':d.version,'licenseExpression':d.metadata.get('License-Expression'),'projectUrls':d.metadata.get_all('Project-URL',[])} for d in m.distributions()],key=lambda x:x['name'].lower())))"
     dependencies=json.loads(subprocess.check_output([str(version/'python'/'python.exe'),'-I','-c',inventory_code],encoding='utf-8'))
     forbidden={'pdf2zh-next','paddlepaddle','torch','gradio'}
