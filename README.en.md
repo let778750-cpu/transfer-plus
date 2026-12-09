@@ -4,9 +4,9 @@
 
 With a single click of "Translate" in Zotero, Transfer Plus produces a complete bilingual companion PDF that preserves the original layout and mathematical formulas: your paper is **never uploaded to any cloud parsing service** — BabelDOC 0.7.1 performs layout and typesetting locally, and only the text to be translated is sent to the LLM API you configure.
 
-## Source version 0.4.3
+## Source version 0.4.4
 
-Build the Zotero plugin and Windows runtime as a matching 0.4.3 pair. The engine writes one translated PDF, reports progress by stage, and validates batched translations by paragraph ID. Existing translated attachments remain available offline. For a published version, install the matching files from Releases.
+Use the 0.4.4 Zotero plugin with the matching Windows runtime. The engine groups paragraphs by section and column order and uses smaller batches for captions and complex formulas. It retains paragraph IDs and checks scientific quantities and protected objects when placing translations back on the page. Previously completed documents remain available offline. See the [acceptance record](docs/ACCEPTANCE.md) for cold-start timings and translation checks. For a published version, install the matching files from Releases.
 
 ## Demo
 

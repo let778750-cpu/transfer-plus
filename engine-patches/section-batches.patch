@@ -1,0 +1,279 @@
+--- a/rust/p2_bridge/src/ordinary_translation.rs
++++ b/rust/p2_bridge/src/ordinary_translation.rs
+@@ -639,7 +639,7 @@
+     regex_service: &Bound<'_, PyAny>,
+     hallucination_ids: &[u64],
+ ) -> PyResult<(String, bool, Vec<(String, usize)>)> {
+-    let text = stage::normalize_response_punctuation(output);
++    let text = stage::bind_identifier_suffixes(input, &stage::normalize_response_punctuation(output));
+     let (parsed, full_match, removed) = Python::attach(|_py| -> PyResult<_> {
+         let mut regex = RegexService {
+             service: regex_service.clone(),
+@@ -958,6 +958,7 @@
+     pub(crate) pure_numeric: bool,
+     pub(crate) placeholder_only: bool,
+     pub(crate) box_y2: Option<f64>,
++    pub(crate) x_span: Option<(f64, f64)>,
+     pub(crate) title_paragraph: bool,
+     pub(crate) token_count: usize,
+     pub(crate) title: Option<(String, String)>,
+@@ -1220,6 +1221,11 @@
+             let label = paragraph.layout_label(&view).map_err(access)?;
+             let debug_id = paragraph.debug_id(&view).map_err(access)?.clone();
+             let paragraph_box = paragraph.r#box(&view).map_err(access)?;
++            let x_span = if let Some(b) = &paragraph_box {
++                b.x(&view).map_err(access)?.zip(b.x2(&view).map_err(access)?)
++            } else {
++                None
++            };
+             let box_y2 = paragraph_box
+                 .map(|value| value.y2(&view).map_err(access))
+                 .transpose()?
+@@ -1412,6 +1418,7 @@
+                     pure_numeric,
+                     placeholder_only,
+                     box_y2,
++                    x_span,
+                     title_paragraph,
+                     text,
+                     tracker_unicode,
+@@ -1436,6 +1443,7 @@
+                     pure_numeric: false,
+                     placeholder_only,
+                     box_y2,
++                    x_span,
+                     title_paragraph,
+                     text: String::new(),
+                     tracker_unicode: String::new(),
+--- a/rust/p2_bridge/src/llm_only_translation.rs
++++ b/rust/p2_bridge/src/llm_only_translation.rs
+@@ -151,6 +151,16 @@
+             pure_numeric: job.pure_numeric,
+             placeholder_only: job.placeholder_only,
+             box_y2: job.box_y2,
++            x_span: job.x_span,
++            rich: job.input.as_ref().is_some_and(|input| {
++                let mut formulas = input.placeholders.iter().filter_map(|p| match p {
++                    ordinary_stage::InputPlaceholder::Formula(f) => Some(f),
++                    _ => None,
++                });
++                let complex = formulas.clone().any(|f| f.source_chars.chars().any(
++                    |c| matches!(c, '=' | '±' | '≥' | '≤' | '∑' | '∫' | '∂' | '√' | '⊕')));
++                complex || formulas.nth(3).is_some()
++            }),
+             title: job.title_paragraph,
+         });
+     }
+@@ -328,6 +338,23 @@
+             json_items.push((input.text.clone(), label, hint));
+         }
+         let serialized = stage::batch_json(&json_items, formula_hints);
++        // Very short runs on either side of a heading may share a request.
++        // Supply each input's own heading, rather than using the last heading
++        // of the batch as context for an earlier paragraph.
++        let titles: Vec<_> = work_jobs.iter().filter(|job| job.input.as_ref()
++            .is_some_and(|input| input.text.chars().count() >= min_length))
++            .map(|job| job.local_title.as_ref().map(|(_, title)| title.as_str())).collect();
++        let multiple_sections = titles.windows(2).any(|w| w[0] != w[1]);
++        let serialized = if multiple_sections {
++            let mut items: Vec<serde_json::Value> = serde_json::from_str(&serialized)
++                .map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
++            for (item, title) in items.iter_mut().zip(&titles) {
++                if let Some(title) = title {
++                    item["section_context"] = serde_json::Value::String(title.to_string());
++                }
++            }
++            serde_json::to_string(&items).map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?
++        } else { serialized };
+         let matching_text = json_items
+             .iter()
+             .map(|(input, _, _)| input.as_str())
+@@ -341,10 +368,10 @@
+                 last.and_then(|job| job.local_title.as_ref()),
+             )
+         } else {
+-            (cross_title.as_ref(), cross_recent.as_ref())
++            (cross_title.as_ref(), first.and_then(|job| job.local_title.as_ref()).or(cross_recent.as_ref()))
+         };
+         let title = title_value.map(|(id, text)| (id.as_str(), text.as_str()));
+-        let local_title = local_title_value.map(|(id, text)| (id.as_str(), text.as_str()));
++        let local_title = local_title_value.filter(|_| !multiple_sections).map(|(id, text)| (id.as_str(), text.as_str()));
+         let prompt = stage::render_batch_prompt(
+             &roles,
+             &lang,
+@@ -797,7 +824,7 @@
+                         }
+                         let (fallback_title, fallback_local) = (
+                             work.title_context.as_ref(),
+-                            work.local_title_context.as_ref(),
++                            job.local_title.as_ref().or(work.local_title_context.as_ref()),
+                         );
+                         let context = ordinary_stage::context_block(
+                             fallback_title.map(|(id, t)| (id.as_str(), t.as_str())),
+--- a/rust/p2_stages/src/translation/ordinary_translation.rs
++++ b/rust/p2_stages/src/translation/ordinary_translation.rs
+@@ -82,6 +82,38 @@
+     pub text: String,
+     pub placeholders: Vec<InputPlaceholder>,
+     pub original_tokens: Vec<(String, usize)>,
++}
++
++
++/// Reattach an unchanged uppercase subscript to its source identifier if a
++/// Chinese possessive phrase moved between them during translation.
++pub fn bind_identifier_suffixes(input: &TranslateInput, output: &str) -> String {
++    let mut result = output.to_owned();
++    for placeholder in &input.placeholders {
++        let InputPlaceholder::Formula(formula) = placeholder else { continue };
++        let suffix = formula.source_chars.trim();
++        if !(2..=16).contains(&suffix.len()) || !suffix.bytes().all(|c| c.is_ascii_uppercase()) {
++            continue;
++        }
++        let Some((source_left, _)) = input.text.split_once(&formula.token) else { continue };
++        let owner = source_left.rsplit(|c: char| !c.is_ascii_alphanumeric()).next().unwrap_or("");
++        if owner.len() < 2 || !owner.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()) {
++            continue;
++        }
++        let mut markers = result.match_indices(&formula.token);
++        let Some((mark, _)) = markers.next() else { continue };
++        if markers.next().is_some() { continue; }
++        let before = &result[..mark];
++        let Some((prefix, between)) = before.rsplit_once(owner) else { continue };
++        if prefix.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_') { continue; }
++        let Some(noun) = between.trim().strip_prefix('的') else { continue };
++        let noun = noun.trim();
++        if !(1..=8).contains(&noun.chars().count()) ||
++            !noun.chars().all(|c| matches!(c, '\u{3400}'..='\u{9fff}')) { continue; }
++        let end_owner = prefix.len() + owner.len();
++        result.replace_range(end_owner..mark+formula.token.len(), &format!("{}{}", formula.token, between));
++    }
++    result
+ }
+ 
+ /// Implement Python's anchored, case-insensitive collision test for a proposed
+--- a/rust/p2_stages/src/translation/llm_only.rs
++++ b/rust/p2_stages/src/translation/llm_only.rs
+@@ -90,6 +90,8 @@
+     pub pure_numeric: bool,
+     pub placeholder_only: bool,
+     pub box_y2: Option<f64>,
++    pub x_span: Option<(f64, f64)>,
++    pub rich: bool,
+     pub title: bool,
+ }
+ 
+@@ -133,6 +135,22 @@
+             .is_some_and(|s| s.chars().count() >= min_text_length)
+         && !p.cid
+         && (!body || is_body(p.layout_label.as_deref()))
++}
++
++// Only connect body text across a physical boundary when it plausibly continues.
++// The source paragraph ids and native reading order remain authoritative.
++fn continuation(left: &ParagraphFacts, right: &ParagraphFacts) -> bool {
++    let a = left.unicode.as_deref().unwrap_or("").trim_end();
++    let b = right.unicode.as_deref().unwrap_or("").trim_start();
++    let complete = a.ends_with(['.', '!', '?', ':']);
++    !complete || b.chars().next().is_some_and(char::is_lowercase)
++}
++
++fn different_columns(left: &ParagraphFacts, right: &ParagraphFacts) -> bool {
++    match (left.x_span, right.x_span) {
++        (Some((x, end)), Some((next, _))) => end > x && next >= end - 4.0,
++        _ => false,
++    }
+ }
+ 
+ /// Produces submissions in source order. `multi_paragraph_id` is assigned at
+@@ -159,6 +177,10 @@
+             })
+             .filter(|id| !translated.contains(id));
+         if let (Some(left), Some(right)) = (left, right) {
++            if pages[page][left.index+1..].iter().chain(&pages[page+1][..right.index]).any(|p| p.title)
++                || !continuation(&pages[page][left.index], &pages[page+1][right.index]) {
++                continue;
++            }
+             let token_count = [left, right]
+                 .iter()
+                 .map(|id| {
+@@ -196,7 +218,10 @@
+             }
+             let y1 = pages[first.page][first.index].box_y2;
+             let y2 = pages[second.page][second.index].box_y2;
+-            if !matches!((y1, y2), (Some(a), Some(b)) if b - a > 20.0) {
++            if !matches!((y1, y2), (Some(a), Some(b)) if b - a > 20.0)
++                || !different_columns(&values[first.index], &values[second.index])
++                || values[first.index+1..second.index].iter().any(|p| p.title)
++                || !continuation(&values[first.index], &values[second.index]) {
+                 continue;
+             }
+             let token_count = [first, second]
+@@ -223,6 +248,14 @@
+     for (page, values) in pages.iter().enumerate() {
+         let mut group = Vec::new();
+         let mut tokens = 0usize;
++        let mut detailed = false;
++        let flush = |group: &mut Vec<ParagraphId>, tokens: &mut usize, batches: &mut Vec<BatchPlan>, next: &mut usize| {
++            if !group.is_empty() {
++                batches.push(BatchPlan { kind: GroupKind::Page, id: *next,
++                    paragraphs: std::mem::take(group), token_count: std::mem::take(tokens) });
++                *next += 1;
++            }
++        };
+         for (index, paragraph) in values.iter().enumerate() {
+             let id = ParagraphId { page, index };
+             if translated.contains(&id) {
+@@ -241,31 +274,29 @@
+             {
+                 continue;
+             }
+-            tokens += count_tokens(text);
++            // Keep section headings with their own following text. Figures, tables
++            // and densely marked spans use the small upstream budget.
++            let sensitive = paragraph.rich || paragraph.layout_label.as_deref()
++                .is_some_and(|l| l.contains("caption") || l == "formula");
++            let count = count_tokens(text);
++            let separated = group.last().is_some_and(|last: &ParagraphId|
++                is_body(values[last.index].layout_label.as_deref()) && is_body(paragraph.layout_label.as_deref())
++                && different_columns(&values[last.index], paragraph)
++                && matches!((values[last.index].box_y2, paragraph.box_y2), (Some(a), Some(b)) if b-a > 20.0));
++            if (paragraph.title && (tokens > 100 || group.len() >= 4)) || separated {
++                flush(&mut group, &mut tokens, &mut batches, &mut next_id);
++                detailed = false;
++            }
++            detailed |= sensitive;
+             group.push(id);
+-            if paragraph.title {
+-                // Recent-title selection is maintained by the bridge while scanning.
+-            }
+-            if tokens > 200 || group.len() > 5 {
+-                batches.push(BatchPlan {
+-                    kind: GroupKind::Page,
+-                    id: next_id,
+-                    paragraphs: std::mem::take(&mut group),
+-                    token_count: tokens,
+-                });
+-                next_id += 1;
+-                tokens = 0;
+-            }
+-        }
+-        if !group.is_empty() {
+-            batches.push(BatchPlan {
+-                kind: GroupKind::Page,
+-                id: next_id,
+-                paragraphs: group,
+-                token_count: tokens,
+-            });
+-            next_id += 1;
+-        }
++            tokens += count;
++            let (limit, items) = if detailed { (360, 8) } else { (600, 12) };
++            if tokens > limit || group.len() >= items {
++                flush(&mut group, &mut tokens, &mut batches, &mut next_id);
++                detailed = false;
++            }
++        }
++        flush(&mut group, &mut tokens, &mut batches, &mut next_id);
+     }
+     batches
+ }

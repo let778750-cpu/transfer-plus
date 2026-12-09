@@ -229,13 +229,21 @@ class SubmitPathTests(unittest.TestCase):
         self.assertNotIn("improveBase", state)
 
     def test_old_qps_archive_can_open_offline_and_refresh_uses_new_guard(self):
+        from rmb.config import legacy_config_fingerprint
+        self.check_offline_archive_refresh(lambda config: legacy_config_fingerprint(dict(config, qps=4)))
+
+    def test_shipped_043_archive_can_open_offline_and_refresh_uses_section_planner(self):
+        from rmb.config import config_fingerprint
+        self.check_offline_archive_refresh(lambda config: config_fingerprint(config, "babeldoc-guarded-batch-v6"))
+
+    def check_offline_archive_refresh(self, previous_fingerprint):
         import hashlib
-        from rmb.config import atomic_json, legacy_config_fingerprint, sha256_file
+        from rmb.config import atomic_json, sha256_file
 
         source = Path(self.tmp.name) / "s.pdf"
         make_sample_pdf(source)
         config = self.service.config.update({"qps": 2, "apiKey": "test-only"})
-        fp = legacy_config_fingerprint(dict(config, qps=4))
+        fp = previous_fingerprint(config)
         source_hash = sha256_file(source)
         key = hashlib.sha256((source_hash + fp + "null").encode()).hexdigest()
         cache = self.service.data / "cache" / key

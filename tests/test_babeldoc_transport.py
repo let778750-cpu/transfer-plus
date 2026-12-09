@@ -23,6 +23,18 @@ class TransportTests(unittest.TestCase):
         ])
         self.params = {"request_json_mode": True}
 
+    def test_decimal_across_three_styled_spans_keeps_its_separator(self):
+        from rmb.babeldoc_translator import checked_batch, restore_styled_decimal
+        value = "<b9>0</b9><b11>.</b11><b13>01</b13>"
+        source = "L2 weight decay of " + value
+        damaged = "L2权重衰减为" + value.replace(">.<", ">。<")
+        body, missing = checked_batch([source], json.dumps([{"id": 0, "output": damaged}]))
+        self.assertEqual(missing, 0)
+        self.assertEqual(json.loads(body)[0]["output"], "L2权重衰减为" + value)
+        changed = damaged.replace(">01<", ">10<")
+        self.assertEqual(restore_styled_decimal(source, changed), changed)
+        self.assertEqual(restore_styled_decimal("A sentence.", "一句话。"), "一句话。")
+
     def responses(self, *texts):
         self.client.chat.completions.create.side_effect = [
             Mock(choices=[Mock(finish_reason="stop", message=Mock(content=text))], usage=None)

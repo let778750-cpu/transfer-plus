@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import zipfile
+from section_engine import verify as verify_section_engine
 
 ROOT=Path(__file__).resolve().parents[1]
 VERSION=next(ast.literal_eval(n.value) for n in ast.parse((ROOT/'server/rmb/__init__.py').read_text()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='VERSION' for t in n.targets))
@@ -40,6 +41,7 @@ def main():
     required=[version/'python'/'python.exe',version/'server'/'launch.py',ROOT/'docs'/'ACCEPTANCE.md']
     if not all(p.is_file() for p in required):raise ValueError('Runtime or acceptance record missing')
     if not any((version/'resources'/'fonts').glob('*.ttf')):raise ValueError('Missing bundled fonts')
+    verify_section_engine(version/'python'/'Lib'/'site-packages')
     entries=[]
     for folder in ['python','server','licenses','resources']:
         entries += [(p,f'versions/{VERSION}/{folder}/{rel}') for p,rel in files(version/folder)]
@@ -59,7 +61,7 @@ def main():
     source_entries=[]
     for folder in ['plugin','server','engine-patches','scripts','tests','docs','licenses']:
         source_entries += [(p,f'{folder}/{rel}') for p,rel in files(ROOT/folder)]
-    for name in ['README.md','README.en.md','assets/demo.png','LICENSE','.gitignore','package.json','package-lock.json','upstream-lock.json']:
+    for name in ['README.md','README.en.md','assets/demo.png','LICENSE','.gitignore','.gitattributes','package.json','package-lock.json','upstream-lock.json']:
         source_entries.append((ROOT/name,name))
     source_manifest=[{'path':name,'sha256':sha(p)} for p,name in source_entries]
     source_zip=a.output/f'research-max-bilingual-source-{PLUGIN_VERSION}.zip'

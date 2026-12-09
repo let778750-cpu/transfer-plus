@@ -18,7 +18,6 @@ def main():
     config=json.loads((job/'config.json').read_text(encoding='utf-8'));state=json.loads((job/'job.json').read_text(encoding='utf-8'))
     def progress(message,value=5,stage='recognizing'):
         atomic_json(job/'progress.json',{'message':message,'progress':value,'stage':stage})
-    from .paddle_cloud import PaddleCloud
     from .babeldoc_flow import Cancelled as EngineCancelled
     def check():
         if (job/'cancel.request').exists():raise EngineCancelled()
@@ -35,6 +34,7 @@ def main():
             logging.disable(logging.CRITICAL)
             run_engine(source,job,args.data_dir,state,config,store,progress,check)
             return
+        from .paddle_cloud import PaddleCloud
         from .translator import GuardedTranslator
         from .cloud_pipeline import run_pipeline
         logging.disable(logging.CRITICAL)

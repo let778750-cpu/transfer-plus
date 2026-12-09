@@ -119,7 +119,8 @@ class ConfigStore:
         atomic_json(self.path, result)
         return self.read()
 
-ENGINE_PROMPT_VERSION = 'babeldoc-guarded-batch-v6'
+SHIPPED_043_PROMPT = 'babeldoc-guarded-batch-v6'
+ENGINE_PROMPT_VERSION = 'babeldoc-section-batch-v1'
 
 
 def legacy_config_fingerprint(config):
@@ -127,11 +128,11 @@ def legacy_config_fingerprint(config):
     public["pipeline"] = "rmb-0.4.0-babeldoc-engine-v1"
     return hashlib.sha256(json.dumps(public, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
-def config_fingerprint(config):
+def config_fingerprint(config, prompt_version=ENGINE_PROMPT_VERSION):
     if config.get("pipeline") != "babeldoc-engine-v1":
         return legacy_config_fingerprint(config)
     content = {k: config[k] for k in DEFAULTS if k != "qps"}
-    content["prompt"] = ENGINE_PROMPT_VERSION
+    content["prompt"] = prompt_version
     return hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 

@@ -28,6 +28,20 @@ class ProviderUnavailable(RuntimeError):
         super().__init__(self.user_message)
 
 
+# BabelDOC can put each component of a single decimal in its own style span.
+# Copy the source punctuation only when both tagged digit groups still match.
+_STYLED_DECIMAL = re.compile(r"<b(\d+)>[0-9]+</b\1><b(\d+)>\.</b\2><b(\d+)>[0-9]+</b\3>")
+
+
+def restore_styled_decimal(source, output):
+    if not isinstance(output, str) or "。" not in output or "</b" not in source:
+        return output
+    for match in _STYLED_DECIMAL.finditer(source):
+        decimal = match.group()
+        output = output.replace(decimal.replace(">.<", ">。<"), decimal)
+    return output
+
+
 def validate_output(source, output):
     if not isinstance(output, str) or not output.strip():
         return "empty_translation"
@@ -93,7 +107,7 @@ def checked_batch(sources, raw):
         index = row.get("id")
         if type(index) is not int or not 0 <= index < len(sources):
             continue
-        value = row.get("output")
+        value = restore_styled_decimal(sources[index], row.get("output"))
         if index in outputs or validate_output(sources[index], value):
             value = None
         outputs[index] = value
@@ -229,6 +243,7 @@ def make_translator(config, secret, check=lambda: None):
                         cached, missing = checked_batch(sources, cached)
                         valid = missing == 0
                     else:
+                        cached = restore_styled_decimal(source, cached)
                         valid = not validate_output(source, cached) and (not llm or cached != prompt)
                     if valid:
                         with self.lock:
@@ -252,10 +267,10 @@ def make_translator(config, secret, check=lambda: None):
                         self.cache.set(partial_key, json.dumps(successes, ensure_ascii=False))
                     return output
             else:
-                output = raw
+                output = restore_styled_decimal(source, raw)
                 problem = "prompt_echo" if llm and raw == prompt else validate_output(source, raw)
                 if problem:
-                    output = self._request(prompt, False, corrective=True)
+                    output = restore_styled_decimal(source, self._request(prompt, False, corrective=True))
                     self.check_active()
                     problem = "prompt_echo" if llm and output == prompt else validate_output(source, output)
                 if problem:

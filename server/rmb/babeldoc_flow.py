@@ -86,11 +86,13 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
     if len(" ".join(source_pages[:6]).split()) < 40:
         raise ScannedDocument()
 
+    source_done = time.monotonic()
     from babeldoc.docvision.base_doclayout import DocLayoutModel
     from babeldoc.format.pdf.high_level import do_translate, get_translation_stage
     from babeldoc.format.pdf.translation_config import TranslationConfig
     from babeldoc.progress_monitor import ProgressMonitor
 
+    imports_done = time.monotonic()
     translator = make_translator(config, store.secret(), check=check)
     progress("正在加载本地版面模型", 8, "parsing")
     model_start = time.monotonic()
@@ -123,7 +125,7 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
     engine_config = TranslationConfig(
         translator=translator, input_file=str(source), lang_in="English",
         lang_out="Simplified Chinese", doc_layout_model=layout_model,
-        output_dir=str(out_dir), qps=int(config.get("qps", 4)), pool_max_workers=4,
+        output_dir=str(out_dir), qps=int(config.get("qps", 4)), pool_max_workers=max(4, min(12, int(config.get("qps", 4)) * 4)),
         term_pool_max_workers=2, auto_extract_glossary=False, no_dual=True,
     )
     with ProgressMonitor(get_translation_stage(engine_config), progress_change_callback=on_progress,
@@ -178,7 +180,9 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
             "keptOriginalParagraphs": kept,
         },
         "timings": {
-            "seconds": {"engine": seconds, "sourceCheck": round(model_start - started, 3),
+            "seconds": {"engine": seconds, "sourceCheck": round(source_done - started, 3),
+                        "engineImports": round(imports_done - source_done, 3),
+                        "transportSetup": round(model_start - imports_done, 3),
                         "modelLoad": round(t0 - model_start, 3),
                         "verifyAndArchive": round(time.monotonic() - verifying, 3)},
             "stages": stage_times,

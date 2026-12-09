@@ -1,6 +1,7 @@
 """Build an isolated, inference-free runtime from an existing Python 3.12."""
 import argparse,os,shutil,subprocess,json,ast
 from pathlib import Path
+from section_engine import install as install_section_engine
 
 ROOT=Path(__file__).resolve().parents[1]
 # Plugin-only fixes can ship with the unchanged runtime version.
@@ -24,6 +25,7 @@ def main():
     pip_python=Path(os.environ.get('RMB_PIP_PYTHON') or args.python_root/'python.exe')
     subprocess.run([str(pip_python),'-I','-m','pip','install','--disable-pip-version-check',
         '--only-binary=:all:','--ignore-installed','--target',str(packages),'-r',str(requirements)],check=True)
+    install_section_engine(packages)
     query="import importlib.metadata as m;print('\\n'.join(sorted(d.metadata['Name']+'=='+d.version for d in m.distributions())))"
     locked=subprocess.check_output([str(target/'python.exe'),'-I','-c',query],text=True,encoding='utf-8')
     if args.refresh_lock:(ROOT/'server'/'requirements.lock').write_text(locked,encoding='utf-8')
