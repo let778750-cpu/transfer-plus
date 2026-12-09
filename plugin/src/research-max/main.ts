@@ -124,7 +124,7 @@ async function translateItem(item:any,task:Task,force=false){
   // The service checks its permanent archive before requiring an API key.
   const progress=notices!.show(item.id,item.parentItem?.getField("title")||item.getField("title"));
   progress.update(0,'检查本机存档并查找缺漏…');
-  let job;try{job=await api("/translate",{sourcePath,sourceKey:key,automatic:true});}
+  let job;try{job=await api("/translate",{sourcePath,sourceKey:key,automatic:true,refresh:force});}
   catch(error:any){progress.finish('failed',error.message||'本次检查未完成');if(!config.hasApiKey||!config.hasPaddleApiKey)await settings();throw error;}
   try{await controls.bindJob(task,job.taskId);}
   catch(error:any){progress.finish('failed',error.message||'任务状态更新失败');throw error;}
@@ -136,6 +136,8 @@ async function translateItem(item:any,task:Task,force=false){
     if(stopping||task.cancelRequested){outcome='cancelled';message='已取消，进度已保留；再次点击翻译即可继续';return;}
     if(state.status==="skipped"||state.status==="cancelled"){outcome=state.status;message=state.message;return;}
     if(!["completed","completed_with_warnings"].includes(state.status))throw new Error((record?'已有译文仍可阅读，本次查漏补缺未完成：':'')+state.message);
+    const deliveryStarted = Date.now();
+    progress.update(97,"正在核验并登记中文附件");
     const report=await api(`/api/tasks/${job.taskId}/report`);
     const file=await download(job.taskId);
     const actual=fileHash(file);
@@ -164,7 +166,8 @@ async function translateItem(item:any,task:Task,force=false){
       title:`中文对照${report.issues.length?"（待核对）":""}`});
     if(fileHash(await attachment.getFilePathAsync())!==report.outputHash)throw new Error("导入后的译文校验失败，本机存档仍保留");
     if(!recorded)await saveMapping(attachment);
-    await api(`/api/tasks/${job.taskId}/imported`,{attachmentKey:attachment.key,libraryID:item.libraryID,sourceKey:key,outputHash:report.outputHash,deliveryId:report.deliveryId});
+    await api(`/api/tasks/${job.taskId}/imported`,{attachmentKey:attachment.key,libraryID:item.libraryID,sourceKey:key,outputHash:report.outputHash,deliveryId:report.deliveryId,
+      attachmentSeconds:Math.max(0,(Date.now()-deliveryStarted)/1000)});
     const pairTab=await openPair(Zotero.getMainWindow(),item,attachment,report);
     await focusPairAndClosePlain(item.id,pairTab);
     pair.invalidate(item.id);await pair.viewNow(item.id);
@@ -194,6 +197,7 @@ async function trashSuperseded(source:any,current:any,snapshot:any){
     if(!candidate||candidate.deleted||candidate.id===current.id)continue;
     if(candidate.parentItemID!==source.parentItemID)continue;
     if(!String(candidate.getField('title')||'').startsWith('中文对照'))continue;
+    await candidate.loadDataType?.('childItems');
     if(candidate.getAnnotations().length){kept.push(String(candidate.getField('title')));continue;}
     try{candidate.deleted=true;await candidate.saveTx();}catch(error:any){Zotero.logError(error);}
   }

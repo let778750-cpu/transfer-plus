@@ -59,7 +59,7 @@ def main():
     source_entries=[]
     for folder in ['plugin','server','engine-patches','scripts','tests','docs','licenses']:
         source_entries += [(p,f'{folder}/{rel}') for p,rel in files(ROOT/folder)]
-    for name in ['README.md','.gitignore','package.json','package-lock.json','upstream-lock.json']:
+    for name in ['README.md','README.en.md','assets/demo.png','LICENSE','.gitignore','package.json','package-lock.json','upstream-lock.json']:
         source_entries.append((ROOT/name,name))
     source_manifest=[{'path':name,'sha256':sha(p)} for p,name in source_entries]
     source_zip=a.output/f'research-max-bilingual-source-{PLUGIN_VERSION}.zip'

@@ -84,6 +84,11 @@ test('cloud and legacy issues normalize once per region, without intentional for
   assert.deepEqual(issues[2].types,['translation_incomplete']);
   assert.deepEqual(reviewIssues({issues:[{page:1,types:[null,4],type:'future_reason'}],reading:{units:null}})[0].types,['future_reason']);
   assert.deepEqual(reviewIssues({issues:null}),[]);
+  const retained=reviewIssues({issues:[2,2,null].map((page,i)=>({
+    type:'paragraph_kept_original',reason:'quantity_changed',page,excerpt:'source '+i,unitId:'retained-'+i
+  }))});
+  assert.deepEqual(retained.map(issue=>issue.page),[2,2,null]);
+  assert.equal(retained[2].excerpt,'source 2');
 });
 
 test('native annotation save error or missing DB value keeps reader open',async()=>{

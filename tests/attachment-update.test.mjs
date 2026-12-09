@@ -4,6 +4,9 @@ import * as esbuild from 'esbuild';
 const bundle=await esbuild.build({entryPoints:['plugin/src/research-max/attachmentUpdate.ts'],bundle:true,format:'esm',platform:'node',write:false,tsconfigRaw:{}});
 const {replaceAttachment}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 function fixture(failure=false){
+ globalThis.Zotero={Items:{loadDataTypes:async(items,types)=>{
+   assert.equal(items[0].key,'ANNO0001');assert.deepEqual(types,['annotation','annotationDeferred','tags']);
+ }}};
  const files=new Map([['old','oldhash'],['new','newhash'],['backup','oldhash']]);const events=[];
  globalThis.IOUtils={read:async p=>files.get(p),write:async(p,v,options)=>{assert.ok(options.tmpPath);files.set(p,v);events.push('write');}};
  const item={id:2,key:'TRAN0001',libraryID:1,getFilePathAsync:async()=> 'old',getAnnotations:()=>[{key:'ANNO0001',annotationPosition:'{"pageIndex":1}',annotationText:'text'}],saveTx:async()=>{if(failure)throw Error('sync failed');events.push('save');},relinkAttachmentFile:async p=>{assert.equal(p,'old');events.push('refresh');}};

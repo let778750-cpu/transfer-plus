@@ -21,27 +21,50 @@
     check("right scroll container", state.rightAdapter.getScrollContainer());
     result.dimensions = [state.leftBrowser.getBoundingClientRect().width, state.rightBrowser.getBoundingClientRect().width];
     check("two visible panes", result.dimensions.every(x=>x>=200));
-    state.leftAdapter.setScrollFraction(.32);
-    await Zotero.Promise.delay(900);
-    const fraction = state.rightAdapter.getScrollFraction();
-    result.scrollFraction = fraction;
-    check("scroll synchronization", Math.abs(fraction-.32)<.025);
-    state.syncPaused = true;
-    state.leftAdapter.setScrollFraction(.6);
-    await Zotero.Promise.delay(900);
-    check("independent reading", Math.abs(state.rightAdapter.getScrollFraction()-fraction)<.025);
-    state.syncPaused = false;
+    // PDF.js creates the scroll containers before the page divs have dimensions.
+    const waitUntil = async predicate => {
+      const end = Date.now() + 15000;
+      do {
+        if (predicate()) return true;
+        await Zotero.Promise.delay(100);
+      } while (Date.now() < end);
+      return false;
+    };
+    check("both PDFs have scrollable pages", await waitUntil(() =>
+      [state.leftAdapter, state.rightAdapter].every(adapter => adapter.getScrollFraction() !== null)));
+    await Promise.all([state.leftAdapter, state.rightAdapter].map(adapter => adapter.getPdfViewer()?.pagesPromise));
+    check("scroll baselines initialized", await waitUntil(() =>
+      state.lastLeftFraction != null && state.lastRightFraction != null && !state.zoomSettling && !state.mirrorGuard));
+    const target = {pageIndex: 3, fraction: .32};
+    const matches = anchor => anchor && anchor.pageIndex === target.pageIndex &&
+      Math.abs(anchor.fraction - target.fraction) < .025;
+    check("left page navigation", state.leftAdapter.setPageAnchor(target));
+    const synchronized = await waitUntil(() => matches(state.leftAdapter.getPageAnchor()) &&
+      matches(state.rightAdapter.getPageAnchor()));
+    result.anchors = [state.leftAdapter.getPageAnchor(), state.rightAdapter.getPageAnchor()];
+    check("scroll synchronization", synchronized);
+    const sync = [...state.container.querySelectorAll('button')].find(button => button.textContent === '同步：开');
+    sync.click();
+    const independent = {pageIndex: 6, fraction: .5};
+    state.leftAdapter.setPageAnchor(independent);
+    const reached = await waitUntil(() => state.leftAdapter.getPageAnchor()?.pageIndex === independent.pageIndex);
+    // Observe past the polling interval so a queued mirror would be visible.
+    await Zotero.Promise.delay(700);
+    result.independentAnchors = [state.leftAdapter.getPageAnchor(), state.rightAdapter.getPageAnchor()];
+    check("independent reading", reached && state.syncPaused &&
+      result.independentAnchors[0]?.pageIndex === independent.pageIndex && matches(result.independentAnchors[1]));
+    sync.click();
     for (const [side, item] of [["left",left],["right",right]]) {
       const reader=state[side+"Browser"].contentWindow.wrappedJSObject._reader;
       result[side+"ReaderKeys"]=Object.keys(reader);
       result[side+"AnnotationManagerKeys"]=Object.keys(reader._annotationManager||{});
-      const annotation={id:Zotero.DataObjectUtilities.generateKey(),type:"highlight",color:"#ffd400",text:"integration annotation",comment:side,
+      const annotation={type:"highlight",color:"#ffd400",text:"integration annotation",comment:side,
         pageLabel:"1",sortIndex:"00000|000001|00000",position:{pageIndex:0,rects:[[72,700,180,712]]},tags:[]};
       if(reader._annotationManager?.addAnnotation){
-        reader._annotationManager.addAnnotation(annotation);
-        await Zotero.Promise.delay(2000);
-        const persisted=Zotero.Items.getByLibraryAndKey(item.libraryID,annotation.id);
-        check(side+" annotation saved to correct attachment",persisted?.parentID===item.id);
+        const win = state[side+"Browser"].contentWindow;
+        const saved = reader._annotationManager.addAnnotation(Components.utils.cloneInto(annotation, win));
+        check(side+" annotation saved to correct attachment", await waitUntil(() =>
+          Zotero.Items.getByLibraryAndKey(item.libraryID, saved.id)?.parentID === item.id));
       }
       else check(side+" annotation API available",false);
     }

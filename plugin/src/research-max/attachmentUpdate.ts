@@ -1,11 +1,12 @@
 // Commit new bytes to the same Zotero attachment, with a verified local backup.
+import {loadAttachmentAnnotations} from "../core/pdf/splitview/readerConfig";
 export async function replaceAttachment(item:any,file:string,record:any,report:any,job:string,
   deps:{hash:(path:string)=>string;api:(path:string,data:any)=>Promise<any>;close:(id:number)=>Promise<void>;commit?:()=>Promise<void>;journal?:{path:string;record:any}}) {
   const path=await item.getFilePathAsync();
   if(item.key===record.sourceKey?.split(':').pop() || deps.hash(path)!==record.report.outputHash)
     throw new Error('已有译文已改变，未覆盖文件');
   await deps.close(item.id);
-  const annotations=item.getAnnotations().map((a:any)=>({key:a.key,position:a.annotationPosition,
+  const annotations=(await loadAttachmentAnnotations(item)).map((a:any)=>({key:a.key,position:a.annotationPosition,
     text:a.annotationText,comment:a.annotationComment,color:a.annotationColor,type:a.annotationType}));
   const prepared=await deps.api(`/api/tasks/${job}/prepare-update`,{path,outputHash:record.report.outputHash,
     sourceHash:report.sourceHash,attachmentKey:item.key,libraryID:item.libraryID,annotations,report:record.report});

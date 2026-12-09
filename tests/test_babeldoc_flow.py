@@ -15,6 +15,17 @@ from rmb.babeldoc_flow import validate_output, PLACEHOLDER  # noqa: E402
 
 
 class ValidatorTests(unittest.TestCase):
+    def test_each_unresolved_paragraph_has_a_separate_review_target(self):
+        from rmb.babeldoc_flow import paragraph_issues
+        pages = ["A repeated sentence. The initial method returned twice.",
+                 "A repeated sentence. The final micro-\nscope failed calibration."]
+        items = [{"excerpt": text, "reason": "quantity_changed"} for text in
+                 ("The final microscope failed", "failed calibration", "A repeated sentence",
+                  "The initial method returned <b1>")]
+        result = paragraph_issues(items, pages)
+        self.assertEqual([row["page"] for row in result], [2, None, None, 1])
+        self.assertEqual(len({row["unitId"] for row in result}), 4)
+
     def test_placeholder_multiset_must_survive(self):
         src = "the {{1}} value of {{2}} equals {{1}}"
         self.assertIsNone(validate_output(src, "该 {{1}} 的值 {{2}} 等于 {{1}}"))
@@ -66,13 +77,30 @@ class FakeEngine:
         layout_mod = types.ModuleType("babeldoc.docvision.base_doclayout")
         layout_mod.DocLayoutModel = types.SimpleNamespace(load_available=lambda: object())
         high = types.ModuleType("babeldoc.format.pdf.high_level")
-        high.translate = lambda config: result
+        def do_translate(monitor, config):
+            assert config.no_dual is True
+            monitor.callback(type="progress_start", stage="Translate Paragraphs", overall_progress=10)
+            monitor.callback(type="progress_end", stage="Translate Paragraphs", overall_progress=80)
+            return result
+        high.get_translation_stage = lambda config: []
+        high.do_translate = do_translate
+        progress_mod = types.ModuleType("babeldoc.progress_monitor")
+        class Monitor:
+            def __init__(self, stages, progress_change_callback, report_interval):
+                self.callback = progress_change_callback
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                pass
+        progress_mod.ProgressMonitor = Monitor
         cfg = types.ModuleType("babeldoc.format.pdf.translation_config")
         cfg.TranslationConfig = lambda **kwargs: types.SimpleNamespace(**kwargs)
         translator_mod = types.ModuleType("babeldoc.translator.translator")
 
         class BaseTranslator:  # minimal stand-in for the real ABC
             def __init__(self, lang_in, lang_out, ignore_cache):
+                self.translate_call_count = 0
+                self.ignore_cache = ignore_cache
                 self.translate_cache_call_count = 0
                 self.name = "fake"
 
@@ -82,6 +110,7 @@ class FakeEngine:
         translator_mod.BaseTranslator = BaseTranslator
         for name, module in [
             ("babeldoc", types.ModuleType("babeldoc")),
+            ("babeldoc.progress_monitor", progress_mod),
             ("babeldoc.docvision", types.ModuleType("babeldoc.docvision")),
             ("babeldoc.docvision.base_doclayout", layout_mod),
             ("babeldoc.format", types.ModuleType("babeldoc.format")),
@@ -198,6 +227,61 @@ class SubmitPathTests(unittest.TestCase):
         ).hexdigest()
         self.assertEqual(state["cacheKey"], expected)
         self.assertNotIn("improveBase", state)
+
+    def test_old_qps_archive_can_open_offline_and_refresh_uses_new_guard(self):
+        import hashlib
+        from rmb.config import atomic_json, legacy_config_fingerprint, sha256_file
+
+        source = Path(self.tmp.name) / "s.pdf"
+        make_sample_pdf(source)
+        config = self.service.config.update({"qps": 2, "apiKey": "test-only"})
+        fp = legacy_config_fingerprint(dict(config, qps=4))
+        source_hash = sha256_file(source)
+        key = hashlib.sha256((source_hash + fp + "null").encode()).hexdigest()
+        cache = self.service.data / "cache" / key
+        cache.mkdir()
+        make_sample_pdf(cache / "result.pdf", chinese=True)
+        atomic_json(cache / "report.json", {
+            "sourceHash": source_hash, "configFingerprint": fp, "status": "completed",
+            "outputHash": sha256_file(cache / "result.pdf"), "issues": [],
+        })
+        self.service.config.secret_path.unlink()
+        saved = self.service.submit(str(source))
+        self.assertEqual(self.service.result_path(saved["taskId"]), cache / "result.pdf")
+        self.assertTrue(saved["cached"])
+        self.service.config.update({"apiKey": "test-only"})
+        self.service.pool.submit = lambda *a: None
+        refreshed = self.service.submit(str(source), automatic=True, refresh=True)
+        self.assertEqual(refreshed["status"], "queued")
+        self.assertNotEqual(refreshed["cacheKey"], key)
+
+    def test_warning_refresh_keeps_previous_delivery_readable(self):
+        import hashlib
+        from rmb.config import atomic_json, config_fingerprint, sha256_file
+
+        source = Path(self.tmp.name) / "warn.pdf"
+        make_sample_pdf(source)
+        fp = config_fingerprint(self.service.config.update({"apiKey": "test-only"}))
+        source_hash = sha256_file(source)
+        key = hashlib.sha256((source_hash + fp + "null").encode()).hexdigest()
+        cache = self.service.data / "cache" / key
+        cache.mkdir()
+        make_sample_pdf(cache / "result.pdf", chinese=True)
+        previous = {"sourceHash": source_hash, "configFingerprint": fp, "status": "completed_with_warnings",
+                    "outputHash": sha256_file(cache / "result.pdf"), "issues": []}
+        atomic_json(cache / "report.json", previous)
+        saved = self.service.submit(str(source))
+        self.service.pool.submit = lambda *a: None
+        repair = self.service.submit(str(source), automatic=True, refresh=True)
+        self.assertEqual(repair["status"], "queued")
+        self.assertNotEqual(repair["cacheKey"], key)
+        self.assertEqual(self.service.result_path(saved["taskId"]), cache / "result.pdf")
+        new_cache = self.service.data / "cache" / repair["cacheKey"]
+        new_cache.mkdir()
+        make_sample_pdf(new_cache / "result.pdf", chinese=True)
+        atomic_json(new_cache / "report.json", dict(previous, status="completed",
+                                                   outputHash=sha256_file(new_cache / "result.pdf")))
+        self.assertEqual(self.service.engine_revision(key, source_hash, fp, False), repair["cacheKey"])
 
     def test_completed_archive_is_served_offline(self):
         import hashlib

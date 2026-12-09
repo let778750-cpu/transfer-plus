@@ -21,7 +21,10 @@ test('annotation writes snapshot values and serialize pending saves',async()=>{
     logError:()=>{},getMainWindow:()=>({alert:()=>{}})};
   const bundle=await esbuild.build({entryPoints:[path.join(root,'plugin/src/core/pdf/splitview/readerConfig.ts')],bundle:true,format:'esm',platform:'node',write:false,tsconfigRaw:{}});
   const module=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
-  const config=await module.buildReaderConfig({id:7,key:'ABCDEFGH',libraryID:1,getAnnotations:()=>[],isEditable:()=>true});
+  let childItemsLoaded=false;
+  const config=await module.buildReaderConfig({id:7,key:'ABCDEFGH',libraryID:1,
+    loadDataType:async(type)=>{assert.equal(type,'childItems');childItemsLoaded=true;},
+    getAnnotations:()=>{assert.ok(childItemsLoaded);return [];},isEditable:()=>true});
   const first=config.onSaveAnnotations([{id:'AAAABBBB',comment:'first'}],()=>{});
   const value={id:'CCCCDDDD',comment:'second'};const second=config.onSaveAnnotations([value],()=>{});
   value.comment='mutated after frame close';
@@ -128,10 +131,10 @@ test('old runtime is rejected before spawning; a new endpoint must advertise res
     if(!started)throw new Error('not started');return {url:'http://127.0.0.1:1234',token:'test-token',pid:17};
   }};
   globalThis.Components={interfaces:{},classes:{'@mozilla.org/process/util;1':{createInstance:()=>({pid:17,isRunning:true,init(){},runwAsync(){started=true}})}}};
-  globalThis.Zotero={Prefs:{get:()=>''},File:{pathToFile:value=>value},Promise:{delay:async()=>{}},HTTP:{request:async()=>{healthCalls++;return {response:{version:'0.4.0',capabilities}}}}};
+  globalThis.Zotero={Prefs:{get:()=>''},File:{pathToFile:value=>value},Promise:{delay:async()=>{}},HTTP:{request:async()=>{healthCalls++;return {response:{version:'0.4.3',capabilities}}}}};
   const service=await import(dataURL+'#runtime-check');
   await assert.rejects(service.ensureService(),/版本不匹配/);assert.equal(started,false);
-  activeVersion='0.4.0';await assert.rejects(service.ensureService(),/版本不匹配/);assert.equal(healthCalls,1);
+  activeVersion='0.4.3';await assert.rejects(service.ensureService(),/版本不匹配/);assert.equal(healthCalls,1);
   capabilities=['resume-checkpoint-v1'];const endpoint=await service.ensureService();assert.equal(endpoint.pid,17);
 });
 

@@ -57,13 +57,15 @@ export async function openPair(win: any, left: any, right: any, report: any) {
     // close the pair otherwise; translating a companion redirects to source.
     (Zotero as any).ResearchMaxBilingual?.primaryAction?.(left).catch((e:any)=>win.alert(e.message));
   });
-  const coverage=element(doc,'span',coverageText(report));coverage.title=report.pipeline?.startsWith('paddle-cloud')?'按识别清单中的待译词数估算，包含识别到的图表文字；公式与保留的身份信息不计入，不代表识别召回率或语义正确率。':'旧版正文统计，不包含图表内部文字。';
+  const coverage=element(doc,'span',coverageText(report));coverage.title=report.pipeline==="babeldoc-engine-v1"?"统计翻译适配器在校验失败后保留的原文段落。":report.pipeline?.startsWith('paddle-cloud')?'按识别清单中的待译词数估算，包含识别到的图表文字；公式与保留的身份信息不计入，不代表识别召回率或语义正确率。':'旧版正文统计，不包含图表内部文字。';
   coverage.style.cssText='font-size:12px;';
   const review = element(doc, "select"); review.setAttribute("aria-label", "待核对区域");
   const issues=reviewIssues(report);
   review.appendChild(element(doc, "option", `待核对 ${issues.length} 处`));
   for (const [i, issue] of issues.entries()) {
-    const option = element(doc, "option", `第 ${issue.page} 页 · ${issue.types.map(issueLabel).join(" / ")}${report.reading?'':` · 保留${issue.fallback === "page" ? "整页" : "原段"}`}`);
+    const location = issue.page ? `第 ${issue.page} 页` : "页码待定位";
+    const excerpt = issue.excerpt ? ` · ${issue.excerpt}` : "";
+    const option = element(doc, "option", `${location} · ${issue.types.map(issueLabel).join(" / ")}${report.reading||issue.fallback===null?'':` · 保留${issue.fallback === "page" ? "整页" : "原段"}`}${excerpt}`);
     option.value = String(i); review.appendChild(option);
   }
   toolbar.style.flexWrap='wrap';toolbar.append(label,coverage,sync,improve,review);
@@ -135,6 +137,7 @@ export async function openPair(win: any, left: any, right: any, report: any) {
   review.addEventListener("change",async()=>{
     if(review.selectedIndex<1)return;
     const issue=issues[Number(review.value)];
+    if(!issue?.page)return;
     const position={pageIndex:issue.page-1,scale:state.leftAdapter.getPreciseState()?.scale||1,top:issue.region?.[1]||0,left:0};
     await Promise.all([state.leftAdapter.applyPreciseState(position),state.rightAdapter.applyPreciseState(position)]);
   });

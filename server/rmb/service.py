@@ -17,7 +17,7 @@ import uuid
 from flask import Flask, jsonify, request, send_file
 from werkzeug.serving import make_server
 from . import VERSION
-from .config import ConfigStore, DEFAULTS, atomic_json, config_fingerprint, sha256_file
+from .config import ConfigStore, DEFAULTS, atomic_json, config_fingerprint, legacy_config_fingerprint, sha256_file
 from .winjob import ProcessTree
 from .checkpoint import copy_resume
 
@@ -102,7 +102,26 @@ class JobService:
             except OSError:continue
         return None
 
-    def submit(self, source_path, source_key="", pages=None,improve=False,base_output_hash=None,automatic=False):
+    def engine_revision(self, key, source_hash, fingerprint, refresh):
+        """Keep previous deliveries addressable while an explicit repair is running."""
+        import hashlib
+        while True:
+            folder = self.data / "cache" / key
+            try:
+                report = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return key
+            if (report.get("status") != "completed_with_warnings"
+                    or report.get("sourceHash") != source_hash
+                    or report.get("configFingerprint") != fingerprint):
+                return key
+            next_key = hashlib.sha256((key + ":repair").encode()).hexdigest()
+            next_dir = self.data / "cache" / next_key
+            if not refresh and not ((next_dir / "report.json").is_file() and (next_dir / "result.pdf").is_file()):
+                return key
+            key = next_key
+
+    def submit(self, source_path, source_key="", pages=None,improve=False,base_output_hash=None,automatic=False,refresh=False):
         source = Path(source_path).resolve(strict=True)
         if source.suffix.lower() != ".pdf" or not source.is_file():
             raise ValueError("请选择 PDF 附件")
@@ -114,7 +133,7 @@ class JobService:
             raise ValueError("页码范围无效")
         source_hash = sha256_file(source)
         fingerprint = config_fingerprint(config)
-        if not isinstance(improve,bool) or not isinstance(automatic,bool):raise ValueError('Invalid improve option')
+        if not all(isinstance(flag, bool) for flag in (automatic, improve, refresh)):raise ValueError('Invalid improve option')
         if automatic:improve=True;base_output_hash=None
         import hashlib
         cache_key = hashlib.sha256((source_hash + fingerprint + json.dumps(pages)).encode()).hexdigest()
@@ -132,6 +151,8 @@ class JobService:
             if needs_improve:cache_key=hashlib.sha256((cache_key+base[0].name+sha256_file(base[0]/'report.json')).encode()).hexdigest()
             elif base:cache_key=base[0].name
         with self.lock:
+            if config.get("pipeline") == "babeldoc-engine-v1":
+                cache_key = self.engine_revision(cache_key, source_hash, fingerprint, refresh)
             if self.closing:
                 raise ValueError("服务正在退出")
             for current in self.manager.get_active_tasks_list():
@@ -169,23 +190,35 @@ class JobService:
                      "fileName": source.name, "createdAt": time.time(), "pages": pages}
             if needs_improve:state['improveBase']=base[0].name
             if audit:state['archiveAudit']=audit
-            cache_dir = self.data / "cache" / cache_key
-            if (cache_dir / "result.pdf").exists() and (cache_dir / "report.json").exists():
+            candidates = [(cache_key, fingerprint)]
+            if config.get("pipeline") == "babeldoc-engine-v1" and not refresh:
+                # 0.4.0 included the pacing setting in completed-archive keys.
+                for qps in dict.fromkeys([config["qps"], *range(1, 9)]):
+                    old_fp = legacy_config_fingerprint(dict(config, qps=qps))
+                    old_key = hashlib.sha256((source_hash + old_fp + json.dumps(pages)).encode()).hexdigest()
+                    candidates.append((old_key, old_fp))
+            for candidate_key, candidate_fp in candidates:
+                cache_dir = self.data / "cache" / candidate_key
+                if not (cache_dir / "result.pdf").is_file() or not (cache_dir / "report.json").is_file():
+                    continue
                 try:
                     report = json.loads((cache_dir / "report.json").read_text(encoding="utf-8"))
+                    if (report.get("sourceHash") != source_hash or report.get("configFingerprint") != candidate_fp
+                            or report.get("status") not in ("completed", "completed_with_warnings")
+                            or report.get("outputHash") != sha256_file(cache_dir / "result.pdf")):
+                        continue
                 except (OSError, ValueError):
-                    report = {}
-                if (report.get("sourceHash") == source_hash and report.get("configFingerprint") == fingerprint
-                    and report.get("status") in ("completed", "completed_with_warnings")
-                    and report.get("outputHash") == sha256_file(cache_dir / "result.pdf")):
-                    shutil.copy2(cache_dir / "result.pdf", job_dir / "result.pdf")
-                    shutil.copy2(cache_dir / "report.json", job_dir / "report.json")
-                    message="本机检查完成，使用现有译文" if automatic else "使用已保存的译文"
-                    if audit and audit.get('unfinished'):message+=f"；仍有 {audit['unfinished']} 处未完成，请查看核对入口"
-                    state.update(status=report["status"], active=False, progress=100, cached=True,
-                                 message=message, warningCount=len(report.get("issues", [])))
-                    self.save_job(state)
-                    return state
+                    continue
+                shutil.copy2(cache_dir / "result.pdf", job_dir / "result.pdf")
+                shutil.copy2(cache_dir / "report.json", job_dir / "report.json")
+                message = "本机检查完成，使用现有译文" if automatic else "使用已保存的译文"
+                if audit and audit.get("unfinished"):
+                    message += f"；仍有 {audit['unfinished']} 处未完成，请查看核对入口"
+                state.update(status=report["status"], active=False, progress=100, cached=True,
+                             stage="completed", cacheKey=candidate_key, configFingerprint=candidate_fp,
+                             message=message, warningCount=len(report.get("issues", [])))
+                self.save_job(state)
+                return state
             self.config.secret()
             if config.get('pipeline')!='babeldoc-engine-v1':
                 self.config.ocr_secret()  # Offline cache hits above need neither credential.
@@ -358,7 +391,7 @@ def create_app(service, token):
     def translate():
         data = request.get_json()
         return jsonify(service.submit(data["sourcePath"], data.get("sourceKey", ""), data.get("pages"),
-                                      data.get('improve',False),data.get('baseOutputHash'),data.get('automatic',True))), 202
+                                      data.get('improve',False),data.get('baseOutputHash'),data.get('automatic',True),data.get('refresh',False))), 202
 
     @app.get("/api/tasks/<job_id>")
     def task(job_id):
@@ -403,6 +436,9 @@ def create_app(service, token):
             report=delivery['report']
         elif data.get('outputHash') and data['outputHash']!=report['outputHash']:
             raise ValueError('交付文件与存档不匹配')
+        attachment_seconds = data.get("attachmentSeconds")
+        if type(attachment_seconds) in (int, float) and 0 <= attachment_seconds < 7 * 86400:
+            report.setdefault("timings", {})["attachmentSeconds"] = round(attachment_seconds, 3)
         report['attachment'] = {'key':data['attachmentKey'],'libraryID':data['libraryID'],
                                 'sourceKey':str(data.get('sourceKey',state['sourceKey']))[:150]}
         delivery_path=service.data / 'reports' / (state['cacheKey']+'.json')

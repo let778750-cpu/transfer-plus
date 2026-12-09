@@ -1,6 +1,9 @@
 // Report summaries only. Reading panes never mount supplemental text panels.
 export function coverageText(report:any){
   const c=report.coverage;if(!c?.total)return '待译内容覆盖尚未统计';
+  if(report.pipeline === "babeldoc-engine-v1" && Number.isInteger(c.keptOriginalParagraphs)){
+    return `中文 PDF · ${report.pages} 页 · 保留原文待核对 ${c.keptOriginalParagraphs} 段`;
+  }
   if(c.byKind){
     const percent=(v:any)=>v?.total?(v.missing?Math.floor(100*v.pdf/v.total):100):100;
     return `正文已写入 PDF ${percent(c.byKind.native)}% · 图中文字 ${percent(c.byKind.raster)}%`;
@@ -14,6 +17,18 @@ export function reviewIssues(report:any){
   const result:any[]=[];const byUnit=new Map<string,any>();const byRegion=new Map<string,any>();
   const add=(value:any,inferred=false)=>{
     if(!value||typeof value!=='object')return;
+    if(value.type==='metric_score_changed'){
+      result.push({page:value.page,types:[value.type],excerpt:value.excerpt,fallback:null});
+      return;
+    }
+    if(value.type==='paragraph_kept_original'&&typeof value.unitId==='string'){
+      result.push({
+        page:Number.isInteger(value.page)&&value.page>0?value.page:null,
+        unitId:value.unitId,types:[value.reason||value.type],fallback:'region',
+        excerpt:typeof value.excerpt==='string'?value.excerpt:undefined,
+      });
+      return;
+    }
     const page=Number.isInteger(value.page)&&value.page>0?value.page:1;
     const region=Array.isArray(value.region)&&value.region.length===4&&value.region.every(Number.isFinite)
       &&value.region[2]>=value.region[0]&&value.region[3]>=value.region[1]?value.region:undefined;

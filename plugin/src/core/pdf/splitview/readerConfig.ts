@@ -78,6 +78,15 @@ export interface ReaderConfigOptions {
   onAnnotationError?: () => void;
 }
 
+export async function loadAttachmentAnnotations(item: any) {
+  await item.loadDataType?.("childItems");
+  const children = item.getAnnotations();
+  if (children.length) {
+    await Zotero.Items.loadDataTypes(children, ["annotation", "annotationDeferred", "tags"]);
+  }
+  return children;
+}
+
 /**
  * Build the config object for createReader(). The attachment is loaded via the
  * `zotero://attachment/` protocol — reader.html's pdf.js resolves it back to
@@ -89,7 +98,7 @@ export interface ReaderConfigOptions {
 export async function buildReaderConfig(item: any, opts: ReaderConfigOptions = {}): Promise<Record<string, any>> {
   // Research Max adaptation: annotations belong to this pane's attachment.
   const annotations = [];
-  for (const annotation of item.getAnnotations()) {
+  for (const annotation of await loadAttachmentAnnotations(item)) {
     const json = await Zotero.Annotations.toJSON(annotation);
     json.id = annotation.key;
     delete json.key;

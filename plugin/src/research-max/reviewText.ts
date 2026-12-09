@@ -6,6 +6,10 @@ export function readableReference(value:any){
   return text.replace(/\{\s*v\s*\d+\s*\}/g,'〔公式或标记见原文〕').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');
 }
 const labels:Record<string,string>={
+  metric_score_changed:'PDF 中的指标数值待核对',
+  identifier_changed:'网址或分词标记变化',
+  paragraph_kept_original:'本段保留原文',placeholder_changed:'公式或格式标记变化',
+  quantity_changed:'数值、单位或比较方向待核对',not_translated:'未得到中文译文',prompt_echo:'接口返回了翻译指令',
   ocr_needs_review:'图片文字识别或方向待核对',ocr_math_alignment:'图片中的公式文字无法可靠分离',
   recognition_empty:'本页尚未得到可靠文字清单',translation_incomplete:'译文尚未完整返回',
   annotation_anchor:'中文批注所在区域保留旧版本',
