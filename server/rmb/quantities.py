@@ -52,6 +52,102 @@ _BOUND_PREFIX = re.compile("|".join(map(re.escape, sorted(_BOUND_ALIASES, key=le
 _TAGGED_FRACTION = re.compile(r"(<b\d+>|\{v\d+\})\s*(\.\d+)")
 _METRIC_SCORE = re.compile(r"(?<![\w.])([+-]?(?:\d+\.\d+|\.\d+))\s*(F1|BLEU|ROUGE(?:-[12L])?)\b", re.ASCII | re.I)
 
+# These phrases specify a ratio of total costs. A statement about an increase
+# or how often an expense occurs has a different meaning.
+_TWOFOLD = r"(?:twice|(?:two|2)\s+times)"
+_TOTAL_COST = re.compile(
+    rf"\b(?:{_TWOFOLD}\s+as\s+(?:expensive|costly)\s+as|"
+    rf"{_TWOFOLD}\s+the\s+(?:computational\s+)?cost\s+of|"
+    rf"costs?\s+{_TWOFOLD}\s+as\s+much\s+as)\b", re.I)
+_STYLE_TAG = re.compile(r"</?b\d+>", re.I)
+_COST_TERM = re.compile(r"成本|开销|代价|费用|花费|造价|价格|价钱|耗资")
+_TOTAL_COMPARISON = re.compile(r"(?:是|为|相当于|达到|达|等于|占|超过|不到|低于|高于|少于|多于|不及|并非)[^，,。；！？;!?]{0,90}?(?<![\d.十百千万])(?:两|二|2)倍")
+_AMBIGUOUS_INCREASE = re.compile(r"(?:贵|高|增加|提高|增长|多)(?:出|了|约|大约|近|达|整整|足足|将近)*[两二2]倍")
+_RATIO_QUALIFIERS = (
+    (r"(?:at most|no more than|not more than)", r"至多|最多|不超过|不高于"),
+    (r"(?:at least|no less than|not less than)", r"至少|不低于|不少于"),
+    (r"(?:less than|under)", r"不到|低于|少于|不足|不及"),
+    (r"(?:more than|over)", r"超过|高于|多于|大于"),
+    (r"(?:about|around|roughly|approximately|nearly|almost)", r"大约|大致|约|近|接近"),
+    (r"(?:not|n['’]t)", r"不是|并非|不等于"),
+)
+
+
+# In a comparison, "by 4% F1" describes the margin over another result.
+# Keep the author's unit. The percentage alone does not decide whether
+# the underlying table expresses a relative change or percentage points.
+_MARGIN = re.compile(
+    r"\b(?:outperform(?:s|ed|ing)?|surpass(?:es|ed|ing)?|exceed(?:s|ed|ing)?|beats?)\b"
+    r"(?:(?![.;!?]\s)[^;!?]){1,100}?\bby\s*(\d+(?:\.\d+)?)\s*%", re.I
+)
+_ADDITIONAL_MARGIN = re.compile(r"\band\s+by\s*(\d+(?:\.\d+)?)\s*%", re.I)
+_MARGIN_PREFIX = re.compile(
+    r"(?:高出?|多出|提升|领先|超出|提高|增加|超越|改善|优势为|领先幅度为|差值为)"
+    r"(?:了|近|约|超过|至少|至多|大约|将近|不到|整整|分别|约为)*$"
+)
+_MARGIN_SUFFIX = re.compile(r"(?:的)?(?:优势|领先幅度|差距|提升|提高|增幅|改善)")
+
+
+def comparison_margins(source):
+    text = _STYLE_TAG.sub("", unicodedata.normalize("NFKC", source))
+    values = Counter()
+    for match in _MARGIN.finditer(text):
+        values[Decimal(match[1])] += 1
+        following = re.split(r"[;!?]|\.(?:\s|$)", text[match.end():], maxsplit=1)[0]
+        more = _ADDITIONAL_MARGIN.search(following[:120])
+        if more:
+            values[Decimal(more[1])] += 1
+    return values
+
+
+def margins_preserved(source, target):
+    required = comparison_margins(source)
+    if not required:
+        return True
+    plain = _STYLE_TAG.sub("", unicodedata.normalize("NFKC", target))
+    plain = re.sub(r"\s+", "", _PERCENT_PREFIX.sub(r"\1%", plain))
+    marked = Counter()
+    for clause in re.split(r"[，,。;；!?！？]", plain):
+        prior_end = None
+        for amount in re.finditer(r"(?<![0-9.])(\d+(?:\.\d+)?)%", clause):
+            prefix = clause[:amount.start()]
+            explicit = _MARGIN_PREFIX.search(prefix) or _MARGIN_SUFFIX.match(clause[amount.end():])
+            together = prior_end is not None and re.fullmatch(r"(?:和|及|与|、)", clause[prior_end:amount.start()])
+            if explicit or together:
+                marked[Decimal(amount[1])] += 1
+                prior_end = amount.end()
+            else:
+                prior_end = None
+    return not (required - marked)
+
+
+def has_twofold_cost(text):
+    return bool(_TOTAL_COST.search(_STYLE_TAG.sub("", text)))
+
+
+def twofold_cost_preserved(source, target):
+    original = _STYLE_TAG.sub("", source)
+    ratios = list(_TOTAL_COST.finditer(original))
+    if not ratios:
+        return True
+    required = Counter()
+    for ratio in ratios:
+        prefix = original[max(0, ratio.start() - 26):ratio.start()].rstrip()
+        qualifier = next((k for k, (en, _) in enumerate(_RATIO_QUALIFIERS)
+                          if re.search(en + r"$", prefix, re.I)), None)
+        required[qualifier] += 1
+    plain = re.sub(r"\s+", "", _STYLE_TAG.sub("", unicodedata.normalize("NFKC", target)))
+    for clause in re.split(r"[。；;！？!?，,]", plain):
+        if _COST_TERM.search(clause) and not _AMBIGUOUS_INCREASE.search(clause):
+            for ratio in _TOTAL_COMPARISON.finditer(clause):
+                # Restrict modifiers to this comparison rather than unrelated
+                # prose following the multiplier.
+                prefix = clause[:ratio.end()]
+                qualifier = next((k for k, (_, zh) in enumerate(_RATIO_QUALIFIERS)
+                                  if re.search(zh, prefix)), None)
+                required[qualifier] -= 1
+    return all(count <= 0 for count in required.values())
+
 
 def _scores(text):
     text = unicodedata.normalize("NFKC", text).replace("−", "-")

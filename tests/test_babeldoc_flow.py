@@ -108,7 +108,10 @@ class FakeEngine:
                 pass
 
         translator_mod.BaseTranslator = BaseTranslator
+        backend = types.ModuleType("babeldoc.format.pdf.document_il.backend")
+        backend.pdf_creater = types.SimpleNamespace()
         for name, module in [
+            (backend.__name__, backend),
             ("babeldoc", types.ModuleType("babeldoc")),
             ("babeldoc.progress_monitor", progress_mod),
             ("babeldoc.docvision", types.ModuleType("babeldoc.docvision")),
@@ -231,6 +234,10 @@ class SubmitPathTests(unittest.TestCase):
     def test_old_qps_archive_can_open_offline_and_refresh_uses_new_guard(self):
         from rmb.config import legacy_config_fingerprint
         self.check_offline_archive_refresh(lambda config: legacy_config_fingerprint(dict(config, qps=4)))
+
+    def test_shipped_044_archive_opens_offline_and_explicit_refresh_uses_ratio_check(self):
+        from rmb.config import config_fingerprint
+        self.check_offline_archive_refresh(lambda config: config_fingerprint(config, "babeldoc-section-batch-v1"))
 
     def test_shipped_043_archive_can_open_offline_and_refresh_uses_section_planner(self):
         from rmb.config import config_fingerprint

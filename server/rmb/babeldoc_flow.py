@@ -14,6 +14,7 @@ from pathlib import Path
 
 from .babeldoc_translator import PLACEHOLDER, make_translator, validate_output
 from .config import atomic_json, config_fingerprint, sha256_file
+from .pdf_math import add_math_boxes, prepare_math
 from .quantities import changed_scores
 
 PIPELINE = "babeldoc-engine-v1"
@@ -74,6 +75,8 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
 
     started = time.monotonic()
     progress("正在检查原文", 2, "parsing")
+    out_dir = job / "engine-out"
+    out_dir.mkdir(exist_ok=True)
     with pymupdf.open(source) as doc:
         n_pages = doc.page_count
         page_sizes, source_words, source_pages = [], 0, []
@@ -83,20 +86,23 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
             content = page.get_text()
             source_words += len(content.split())
             source_pages.append(content)
-    if len(" ".join(source_pages[:6]).split()) < 40:
-        raise ScannedDocument()
+        if len(" ".join(source_pages[:6]).split()) < 40:
+            raise ScannedDocument()
+    engine_source, inline_formulas = prepare_math(source, out_dir / "input.pdf")
 
     source_done = time.monotonic()
-    from babeldoc.docvision.base_doclayout import DocLayoutModel
+    from .layout_model import load_layout_model
+    from .pdf_write_workers import install as install_write_workers
     from babeldoc.format.pdf.high_level import do_translate, get_translation_stage
     from babeldoc.format.pdf.translation_config import TranslationConfig
     from babeldoc.progress_monitor import ProgressMonitor
 
+    install_write_workers()
     imports_done = time.monotonic()
-    translator = make_translator(config, store.secret(), check=check)
+    translator = make_translator(config, store.secret(), check=check, source_pages=source_pages)
     progress("正在加载本地版面模型", 8, "parsing")
     model_start = time.monotonic()
-    layout_model = DocLayoutModel.load_available()
+    layout_model = add_math_boxes(load_layout_model(), inline_formulas)
     t0 = time.monotonic()
     stage_times = {}
     stage_starts = {}
@@ -120,10 +126,8 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
         detail = f" · {current}/{total}" if total and current is not None else ""
         progress(label + detail, percent, stage)
 
-    out_dir = job / "engine-out"
-    out_dir.mkdir(exist_ok=True)
     engine_config = TranslationConfig(
-        translator=translator, input_file=str(source), lang_in="English",
+        translator=translator, input_file=str(engine_source), lang_in="English",
         lang_out="Simplified Chinese", doc_layout_model=layout_model,
         output_dir=str(out_dir), qps=int(config.get("qps", 4)), pool_max_workers=max(4, min(12, int(config.get("qps", 4)) * 4)),
         term_pool_max_workers=2, auto_extract_glossary=False, no_dual=True,

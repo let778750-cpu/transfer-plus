@@ -35,6 +35,144 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(restore_styled_decimal(source, changed), changed)
         self.assertEqual(restore_styled_decimal("A sentence.", "一句话。"), "一句话。")
 
+    def test_total_cost_is_not_an_increment_or_frequency(self):
+        for source in ("Both passes are twice as expensive as a single pass.",
+                       "Both passes cost twice as much as a single pass.",
+                       "Both incur two times the cost of a single pass."):
+            self.assertIsNone(validate_output(source, "两次处理的成本是单次处理的两倍。"))
+            for bad in ("两次处理比单次处理昂贵两倍。", "成本比单次处理高了两倍。",
+                        "内存是两倍；成本更高。", "成本是单次处理的12倍。"):
+                self.assertEqual(validate_output(source, bad), "cost_ratio_changed")
+        self.assertIsNone(validate_output("We measured the cost twice.", "我们测量了两次成本。"))
+        self.assertIsNone(validate_output("Cost increased by 200%.", "成本增加了200%。"))
+
+    def test_cost_multiplier_keeps_scope_and_bounds(self):
+        self.assertEqual(validate_output("A is twice as costly as B.",
+                         "成本不变，吞吐量是乙的两倍。"), "cost_ratio_changed")
+        for modifier, good, wrong in (
+            ("approximately", "甲的成本约为乙的两倍。", "甲的成本是乙的两倍。"),
+            ("at most", "甲的成本最多是乙的两倍。", "甲的成本至少是乙的两倍。"),
+            ("less than", "甲的成本不到乙的两倍。", "甲的成本超过乙的两倍。"),
+            ("not", "甲的成本并非乙的两倍。", "甲的成本是乙的两倍。"),
+        ):
+            source = f"A is {modifier} twice as expensive as B."
+            self.assertIsNone(validate_output(source, good))
+            self.assertEqual(validate_output(source, wrong), "cost_ratio_changed")
+
+    def test_incumbent_depends_on_the_source_context(self):
+        from rmb.babeldoc_translator import checked_batch
+        source = "The solver found a new incumbent on trial 14."
+        good = "求解器在第14次试验找到了新的最优可行解。"
+        bad = "求解器在第14次试验找到了一位新的现任者。"
+        self.assertIsNone(validate_output(source, good))
+        self.assertEqual(validate_output(source, bad), "optimization_term_changed")
+        self.assertEqual(validate_output("Incumbent traces", "现任者轨迹"), "optimization_term_changed")
+        self.assertIsNone(validate_output("The incumbent mayor won the election.", "现任市长赢得选举。"))
+        response = json.dumps([{"id": 0, "output": bad}, {"id": 1, "output": "现任市长赢得选举。"}])
+        checked, missing = checked_batch([source, "The incumbent mayor won the election."], response)
+        self.assertEqual(missing, 1)
+        self.assertIsNone(json.loads(checked)[0]["output"])
+
+    def test_literal_only_rows_preserve_signed_numbers_and_identifiers(self):
+        from rmb.babeldoc_translator import checked_batch, literal_only
+        literals = ["<b1>−3.25%</b1>", "https://example.org/weights", "10.1234/Table.5", "##ing",
+                    "Solver.Update(<b1>x</b1>)", "x := obj.next(x, 12)"]
+        self.assertFalse(literal_only("Run solver.next(x) first."))
+        self.assertEqual(validate_output("Solver.Update(x)", "Solver.Update(y)"), "identifier_changed")
+        prompt = BATCH_INPUT + json.dumps([{"id": i, "input": s} for i, s in enumerate(literals)])
+        result = self.tr.llm_translate(prompt, rate_limit_params=self.params)
+        self.assertEqual([row["output"] for row in json.loads(result)], literals)
+        self.assertEqual(self.tr.llm_translate(SINGLE_INPUT + literals[2]), literals[2])
+        self.client.chat.completions.create.assert_not_called()
+        mixed, missing = checked_batch([literals[0], "The score decreased."],
+                                      json.dumps([{"id": 0, "output": "3.25%"}]))
+        self.assertEqual(json.loads(mixed)[0]["output"], literals[0])
+        self.assertEqual(missing, 1)
+        self.assertFalse(literal_only("At least 3.25%"))
+        self.assertFalse(literal_only("See https://example.org/weights"))
+        for code in ("X17-fc", "Q2.<b1>m<b2>cf"):
+            self.assertIsNone(validate_output(code, code))
+            self.assertFalse(literal_only(code))
+        self.assertEqual(validate_output("cost-based", "cost-based"), "not_translated")
+
+    def test_ambiguous_cost_in_batch_and_cache_requires_anew_translation(self):
+        source = "This is twice as expensive as a single bidirectional model."
+        prompt = "Context" + BATCH_INPUT + json.dumps([{"id": 0, "input": source}])
+        bad = json.dumps([{"id": 0, "output": "这比单个双向模型昂贵两倍。"}])
+        self.cache[prompt] = bad
+        self.responses(bad)
+        self.assertIsNone(json.loads(self.tr.llm_translate(prompt, rate_limit_params=self.params))[0]["output"])
+        fallback = "Context" + SINGLE_INPUT + source
+        good = "其成本是单个双向模型的两倍。"
+        self.responses("成本比单个双向模型高两倍。", good)
+        self.assertEqual(self.tr.llm_translate(fallback), good)
+        self.assertEqual(self.cache[fallback], good)
+        system = self.client.chat.completions.create.call_args.kwargs["messages"][0]["content"]
+        self.assertIn("总成本", system)
+
+    def test_protected_formula_moves_with_its_variable_after_tag_loss(self):
+        source = "The error for n <b1> observations is below <b2> when the controlled experiment includes 20 trials."
+        prompt = SINGLE_INPUT + source
+        self.responses("标记缺失", "仍然缺失", "在20次试验中，⟦R1⟧个观测值的误差低于⟦R2⟧。")
+        self.assertEqual(self.tr.llm_translate(prompt), "在20次试验中，n <b1>个观测值的误差低于<b2>。")
+        self.assertEqual(self.tr.metrics["structuredRecoveryRequests"], 1)
+        self.assertEqual(self.tr.metrics["structuredRecoveries"], 1)
+        self.assertFalse(self.tr.kept_original)
+
+    def test_damaged_recovery_cannot_enter_the_cache(self):
+        source = "The error for n <b1> observations is below <b2> when the controlled experiment includes 20 trials."
+        prompt = SINGLE_INPUT + source
+        for invalid in ("在20次试验中，⟦R1⟧低于⟦R1⟧", "在21次试验中，⟦R1⟧低于⟦R2⟧",
+                        "在20次试验中，⟦R1⟧低于k⟦R2⟧"):
+            self.responses("受损", "受损", invalid)
+            self.assertEqual(self.tr.llm_translate(prompt), source)
+            self.assertNotIn(prompt, self.cache)
+        self.assertEqual(self.tr.metrics["structuredRecoveries"], 0)
+
+    def test_styled_recovery_checks_each_fragment_before_joining(self):
+        from rmb.tagged_recovery import recover_tagged_prose
+        src = "We processed 4 complete trials <b1>before the second stage</b1> and evaluated 9 more configurations."
+        good = [{"id": 0, "output": "我们处理了4次完整试验"}, {"id": 2, "output": "在第二阶段之前"},
+                {"id": 4, "output": "并评估了另外9种配置。"}]
+        self.assertIn("<b1>在第二阶段之前</b1>", recover_tagged_prose(src, lambda _: json.dumps(good)))
+        for bad in (good[:-1], [good[0], good[0], good[2]],
+                    [dict(good[0], output="我们处理了9次完整试验"), good[1], dict(good[2], output="评估了4种配置")]):
+            self.assertIsNone(recover_tagged_prose(src, lambda _: json.dumps(bad)))
+        for short in ("Value <b1>", "<code>Summary of the following set of fifteen scientific results in this study</code>"):
+            self.assertIsNone(recover_tagged_prose(short, lambda _: self.fail("unnecessary request")))
+
+    def test_highlighted_term_can_move_in_text_while_keeping_its_definition(self):
+        src = "<b1><b2>Range</b2>: the distance from the smallest observed value to the largest value in this sample."
+        self.responses("标签损坏", "标记遗漏", "极差：这个样本中最大观测值与最小观测值的距离。")
+        got = self.tr.llm_translate(SINGLE_INPUT + src)
+        self.assertEqual(got, "<b1><b2>极差</b2>：这个样本中最大观测值与最小观测值的距离。")
+
+    def test_definition_with_invented_value_retries_using_scoped_fragments(self):
+        src = "<b1><b2>Range</b2>: the distance from the smallest observed value to the largest value in this sample."
+        fixes = [{"id": 4, "output": "极差"}, {"id": 6, "output": "：这个样本中最大值与最小值的距离。"}]
+        self.responses("损坏", "损坏", "极差：样本中数值为 17。", "```json\n" + json.dumps(fixes) + "\n```")
+        self.assertEqual(self.tr.llm_translate(SINGLE_INPUT + src), "<b1><b2>极差</b2>：这个样本中最大值与最小值的距离。")
+
+    def test_identifier_encoding_preserves_native_batch_context(self):
+        tr = make_translator(dict(DEFAULTS, qps=100000), "test", source_pages=["Use UPPER_CASE format."])
+        items = [{"id": 0, "input": "Use UPPER<b1>CASE format.", "layout_label": "table_caption"}]
+        prompt = BATCH_INPUT + json.dumps(items)
+        self.responses(json.dumps([{"id": 0, "output": "采用⟦UPPER_CASE⟧格式。"}]))
+        value = tr.do_llm_translate(prompt, rate_limit_params=self.params)
+        self.assertEqual(json.loads(value)[0]["output"], "采用UPPER<b1>CASE格式。")
+        sent = self.client.chat.completions.create.call_args.kwargs["messages"][-1]["content"]
+        self.assertEqual(json.loads(sent.split(BATCH_INPUT)[-1])[0]["layout_label"], "table_caption")
+
+    def test_metric_comparison_keeps_margin_distinct_from_absolute_score(self):
+        src = "A outperforms B by <b1>7</b1><b3>.</b3><b5>5%</b5> F1 on one task and by<b7>3%</b7> on the other."
+        num = "<b1>7</b1><b3>.</b3><b5>5%</b5>"
+        self.assertIsNone(validate_output(src, f"第一项任务中甲的 F1 比乙高{num}，另一项任务高出<b7>3%</b7>。"))
+        self.assertIsNone(validate_output(src, f"两项任务中，甲比乙分别高出{num}和<b7>3%</b7>。"))
+        for bad in (f"甲以{num}的F1分数优于乙，另一项任务高出<b7>3%</b7>。",
+                    f"甲在第一项任务的F1高达{num}，另一项任务高出<b7>3%</b7>。"):
+            self.assertEqual(validate_output(src, bad), "comparison_margin_changed")
+        self.assertIsNone(validate_output("A achieved 7.5% F1.", "甲取得了7.5%的F1分数。"))
+
     def responses(self, *texts):
         self.client.chat.completions.create.side_effect = [
             Mock(choices=[Mock(finish_reason="stop", message=Mock(content=text))], usage=None)

@@ -12,6 +12,9 @@ def main():
     parser=argparse.ArgumentParser();parser.add_argument('--python-root',type=Path,required=True)
     parser.add_argument('--runtime',type=Path,required=True);parser.add_argument('--fonts',type=Path,required=True)
     parser.add_argument('--refresh-lock',action='store_true')
+    engine=parser.add_mutually_exclusive_group()
+    engine.add_argument('--engine-wheel',type=Path,help='Wheel containing the release-tested Windows planner')
+    engine.add_argument('--engine-source-zip',type=Path,help='Offline copy of the pinned BabelDOC source archive')
     args=parser.parse_args();version=args.runtime/'versions'/VERSION;target=version/'python'
     target.mkdir(parents=True,exist_ok=True)
     for name in ('python.exe','pythonw.exe','python3.dll','python312.dll','vcruntime140.dll','vcruntime140_1.dll','LICENSE.txt'):
@@ -25,7 +28,8 @@ def main():
     pip_python=Path(os.environ.get('RMB_PIP_PYTHON') or args.python_root/'python.exe')
     subprocess.run([str(pip_python),'-I','-m','pip','install','--disable-pip-version-check',
         '--only-binary=:all:','--ignore-installed','--target',str(packages),'-r',str(requirements)],check=True)
-    install_section_engine(packages)
+    install_section_engine(packages,args.python_root.resolve()/'python.exe',
+                           tested_wheel=args.engine_wheel,source_zip=args.engine_source_zip)
     query="import importlib.metadata as m;print('\\n'.join(sorted(d.metadata['Name']+'=='+d.version for d in m.distributions())))"
     locked=subprocess.check_output([str(target/'python.exe'),'-I','-c',query],text=True,encoding='utf-8')
     if args.refresh_lock:(ROOT/'server'/'requirements.lock').write_text(locked,encoding='utf-8')

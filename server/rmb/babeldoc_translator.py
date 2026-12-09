@@ -9,15 +9,41 @@ import threading
 import time
 
 from .config import ENGINE_PROMPT_VERSION
-from .quantities import quantities_preserved
+from .identifiers import SourceIdentifiers, encode_identifiers, restore_identifiers
+from .quantities import comparison_margins, has_twofold_cost, margins_preserved, quantities_preserved, twofold_cost_preserved
 from .translator import ModelQuotaExceeded
+from .tagged_recovery import PLACEHOLDER, recover_tagged_prose
 
-PLACEHOLDER = re.compile(
-    r"\{\{\s*\d+\s*\}\}|\{[a-zA-Z_]\w*\}|</?b\d+>|<style\s+id=['\"]\d+['\"]>|</style>|</?code>|%[sd]|%%",
-    re.IGNORECASE,
-)
 BATCH_INPUT = "\n## Here is the input:\n\n"
 SINGLE_INPUT = "\nNow translate the following text:\n\n"
+
+_LITERAL_IDENTIFIER = re.compile(r"https?://[^\s<>]+|10\.\d{4,9}/[-._;()/:A-Z0-9]+|##[A-Z0-9_]+", re.I)
+_NUMERIC_EXPRESSION = re.compile(r"(?=[\s\S]*[0-9])[0-9\s+−±×÷=<>≤≥.,:%‰/()\[\]–—-]+")
+_CODE_NAME = r"[A-Za-z_][A-Za-z_0-9]*"
+_METHOD_CALL = re.compile(rf"(?:{_CODE_NAME}\s*(?:←|:=|=)\s*)?"
+                          rf"{_CODE_NAME}(?:-{_CODE_NAME})*(?:\.{_CODE_NAME})+"
+                          rf"\(\s*(?:[\w.+-]+(?:\s*,\s*[\w.+-]+)*)?\s*\)", re.ASCII)
+_ALPHANUMERIC_CODE = re.compile(r"[A-Za-z]{1,4}[0-9]{1,4}(?:[.-][A-Za-z0-9]{1,3}){1,2}")
+_INCUMBENT_TRACE = re.compile(r"incumbent\s+(?:improvements?|traces?|solutions?|objectives?|trajector(?:y|ies))\b", re.I)
+_OPTIMIZATION_CONTEXT = re.compile(r"\b(?:optimi[sz](?:er|ation)s?|trials?|hyperparameters?|solvers?|feasible\s+solutions?)\b", re.I)
+_OFFICE_CONTEXT = re.compile(r"\b(?:elections?|presidents?|mayors?|governors?|officeholders?|senators?)\b", re.I)
+_OFFICE_TRANSLATION = re.compile(r"现任|在任|任职者|在位者|现职")
+
+
+def optimization_incumbent(text):
+    if "incumbent" not in text.lower():
+        return False
+    plain = PLACEHOLDER.sub("", text)
+    if _OFFICE_CONTEXT.search(plain):
+        return False
+    return bool(_INCUMBENT_TRACE.search(plain) or
+                (re.search(r"\bincumbents?\b", plain, re.I) and _OPTIMIZATION_CONTEXT.search(plain)))
+
+
+def literal_only(source):
+    plain = PLACEHOLDER.sub("", source).strip()
+    return bool(_LITERAL_IDENTIFIER.fullmatch(plain) or _NUMERIC_EXPRESSION.fullmatch(plain)
+                or _METHOD_CALL.fullmatch(plain))
 
 
 class ProviderUnavailable(RuntimeError):
@@ -47,8 +73,16 @@ def validate_output(source, output):
         return "empty_translation"
     if Counter(PLACEHOLDER.findall(source)) != Counter(PLACEHOLDER.findall(output)):
         return "placeholder_changed"
+    if literal_only(source):
+        return None if source.strip() == output.strip() else "identifier_changed"
     if not quantities_preserved(source, output):
         return "quantity_changed"
+    if not margins_preserved(source, output):
+        return "comparison_margin_changed"
+    if not twofold_cost_preserved(source, output):
+        return "cost_ratio_changed"
+    if optimization_incumbent(source) and _OFFICE_TRANSLATION.search(PLACEHOLDER.sub("", output)):
+        return "optimization_term_changed"
     if len(output) > max(200, len(source) * 6):
         return "unexpected_expansion"
     prose = PLACEHOLDER.sub(" ", source).strip()
@@ -60,6 +94,10 @@ def validate_output(source, output):
     if re.fullmatch(r"##[A-Za-z0-9_]+", prose):
         return None if prose == target else "identifier_changed"
     if prose.split() == target.split():
+        # For a compact annotated code, accept only the exact tagged spelling.
+        # The model can still translate ordinary word compounds such as "cost-based".
+        if source.strip() == output.strip() and _ALPHANUMERIC_CODE.fullmatch(PLACEHOLDER.sub("", source).strip()):
+            return None
         # An unchanged compact label such as "OpenAI GPT" contains an internal
         # case boundary. All-caps prose and ordinary title-case words still
         # need a translation. This exception never accepts a changed identifier.
@@ -89,7 +127,7 @@ def batch_sources(prompt):
     return [item["input"] for item in items]
 
 
-def checked_batch(sources, raw):
+def checked_batch(sources, raw, bindings=None):
     """Null outputs ask the native engine to retry just those paragraph IDs."""
     try:
         fenced = None
@@ -107,16 +145,22 @@ def checked_batch(sources, raw):
         index = row.get("id")
         if type(index) is not int or not 0 <= index < len(sources):
             continue
-        value = restore_styled_decimal(sources[index], row.get("output"))
+        names = bindings[index] if bindings else {}
+        value = restore_styled_decimal(sources[index], restore_identifiers(row.get("output"), names))
         if index in outputs or validate_output(sources[index], value):
             value = None
         outputs[index] = value
-    normalized = [{"id": i, "output": outputs.get(i)} for i in range(len(sources))]
+    normalized = []
+    for i, source in enumerate(sources):
+        local_identifier = bindings and source.strip() in bindings[i].values()
+        value = source if literal_only(source) or local_identifier else outputs.get(i)
+        normalized.append({"id": i, "output": value})
     missing = sum(item["output"] is None for item in normalized)
     return json.dumps(normalized, ensure_ascii=False), missing
 
 
-def make_translator(config, secret, check=lambda: None):
+def make_translator(config, secret, check=lambda: None, source_pages=()):
+    identifiers = SourceIdentifiers(source_pages)
     from babeldoc.translator.translator import BaseTranslator
     from openai import OpenAI
 
@@ -139,6 +183,7 @@ def make_translator(config, secret, check=lambda: None):
             self.kept_original = []
             self.metrics = {"requests": 0, "batchRequests": 0, "singleRequests": 0,
                             "correctiveRequests": 0, "fallbackCalls": 0, "transportRetries": 0,
+                            "structuredRecoveryRequests": 0, "structuredRecoveries": 0,
                             "requestSeconds": 0.0, "rateWaitSeconds": 0.0,
                             "promptTokens": 0, "completionTokens": 0}
 
@@ -146,6 +191,11 @@ def make_translator(config, secret, check=lambda: None):
             check()
             if self.provider_error:
                 raise self.provider_error
+
+        def _request_recovery(self, prompt):
+            with self.lock:
+                self.metrics["structuredRecoveryRequests"] += 1
+            return self._request(prompt, False, corrective=True)
 
         def _request(self, prompt, batch, corrective=False):
             for attempt in range(2):
@@ -191,6 +241,15 @@ def make_translator(config, secret, check=lambda: None):
             system = ("按用户给定的段落 ID 返回 JSON 数组，每项仅含 id 和 output。"
                       if batch else "按用户指示翻译为简体中文，仅返回译文本身。")
             system += "保持原意、术语、否定、比较方向和不确定性。逐段保留数值与单位的对应关系、公式占位符及格式标记。"
+            if has_twofold_cost(prompt):
+                system += ("遇到明确表示总成本为两倍的比较，写成“甲的成本是乙的两倍”。"
+                           "甲和乙用原句中的对象，保留否定、约数和上下限。区别总成本与增量。")
+            if comparison_margins(prompt):
+                system += ("outperforms B by N% 中的 N% 是与 B 的差距。写清主体、比较对象、指标和各自的数据集，"
+                           "例如“甲的指标比乙高 N%”。保留原单位，严格区分差值与绝对得分。")
+            if optimization_incumbent(prompt):
+                system += ("在求解器、试验或超参数优化语境中，incumbent 是迄今找到的最优可行解或当前最优配置。"
+                           "incumbent improvement 指找到更优解，incumbent trace 指当前最优值随试验进程的变化。")
             if self.glossary:
                 system += "术语对照：" + self.glossary
             if corrective:
@@ -233,6 +292,22 @@ def make_translator(config, secret, check=lambda: None):
                     self.metrics["fallbackCalls"] += 1
             with self.lock:
                 self.translate_call_count += 1
+            bindings = [identifiers.bindings(s) for s in sources] if batch else identifiers.bindings(source)
+            if batch and all(literal_only(s) or s.strip() in names.values() for s, names in zip(sources, bindings)):
+                return json.dumps([{"id": i, "output": s} for i, s in enumerate(sources)], ensure_ascii=False)
+            if not batch and (literal_only(source) or source.strip() in bindings.values()):
+                return source
+            request_prompt = prompt
+            instruction = "Keep every identifier inside ⟦ ⟧ verbatim, including the underscores.\n"
+            if batch and any(bindings):
+                prefix, marker, body = prompt.rpartition(BATCH_INPUT)
+                items = json.loads(body)
+                for item, names in zip(items, bindings):
+                    item["input"] = encode_identifiers(item["input"], names)
+                request_prompt = instruction + prefix + marker + json.dumps(items, ensure_ascii=False)
+            elif not batch and bindings:
+                prefix = prompt.partition(SINGLE_INPUT)[0] + SINGLE_INPUT if llm and SINGLE_INPUT in prompt else ""
+                request_prompt = instruction + prefix + encode_identifiers(source, bindings)
             partial_key = None
             if batch and use_cache:
                 partial_key = "rmb-partial:" + hashlib.sha256(prompt.encode()).hexdigest()
@@ -240,10 +315,10 @@ def make_translator(config, secret, check=lambda: None):
                 cached = self.cache.get(prompt)
                 if cached is not None:
                     if batch:
-                        cached, missing = checked_batch(sources, cached)
+                        cached, missing = checked_batch(sources, cached, bindings)
                         valid = missing == 0
                     else:
-                        cached = restore_styled_decimal(source, cached)
+                        cached = restore_styled_decimal(source, restore_identifiers(cached, bindings))
                         valid = not validate_output(source, cached) and (not llm or cached != prompt)
                     if valid:
                         with self.lock:
@@ -252,27 +327,37 @@ def make_translator(config, secret, check=lambda: None):
                 if partial_key:
                     saved = self.cache.get(partial_key)
                     if saved is not None:
-                        output, missing = checked_batch(sources, saved)
+                        output, missing = checked_batch(sources, saved, bindings)
                         if missing < len(sources):
                             with self.lock:
                                 self.translate_cache_call_count += 1
                             return output
-            raw = self._request(prompt, batch)
+            raw = self._request(request_prompt, batch)
             self.check_active()
             if batch:
-                output, missing = checked_batch(sources, raw)
+                output, missing = checked_batch(sources, raw, bindings)
                 if missing:
                     if partial_key and missing < len(sources):
                         successes = [item for item in json.loads(output) if item["output"] is not None]
                         self.cache.set(partial_key, json.dumps(successes, ensure_ascii=False))
                     return output
             else:
-                output = restore_styled_decimal(source, raw)
-                problem = "prompt_echo" if llm and raw == prompt else validate_output(source, raw)
+                output = restore_styled_decimal(source, restore_identifiers(raw, bindings))
+                problem = "prompt_echo" if llm and raw in (prompt, request_prompt) else validate_output(source, output)
                 if problem:
-                    output = restore_styled_decimal(source, self._request(prompt, False, corrective=True))
+                    retried = self._request(request_prompt, False, corrective=True)
+                    output = restore_styled_decimal(source, restore_identifiers(retried, bindings))
                     self.check_active()
-                    problem = "prompt_echo" if llm and output == prompt else validate_output(source, output)
+                    problem = "prompt_echo" if llm and retried in (prompt, request_prompt) else validate_output(source, output)
+                if problem == "placeholder_changed":
+                    recovered = recover_tagged_prose(source, self._request_recovery)
+                    self.check_active()
+                    if recovered is not None:
+                        recovered = restore_styled_decimal(source, restore_identifiers(recovered, bindings))
+                        if not validate_output(source, recovered):
+                            with self.lock:
+                                self.metrics["structuredRecoveries"] += 1
+                            output, problem = recovered, None
                 if problem:
                     with self.lock:
                         self.kept_original.append({"reason": problem, "excerpt": source[:80]})

@@ -17,7 +17,7 @@ import uuid
 from flask import Flask, jsonify, request, send_file
 from werkzeug.serving import make_server
 from . import VERSION
-from .config import ConfigStore, DEFAULTS, SHIPPED_043_PROMPT, atomic_json, config_fingerprint, legacy_config_fingerprint, sha256_file
+from .config import ConfigStore, DEFAULTS, PREVIOUS_ENGINE_PROMPTS, atomic_json, config_fingerprint, legacy_config_fingerprint, sha256_file
 from .winjob import ProcessTree
 from .checkpoint import copy_resume
 
@@ -192,9 +192,10 @@ class JobService:
             if audit:state['archiveAudit']=audit
             candidates = [(cache_key, fingerprint)]
             if config.get("pipeline") == "babeldoc-engine-v1" and not refresh:
-                previous_fp = config_fingerprint(config, SHIPPED_043_PROMPT)
-                previous_key = hashlib.sha256((source_hash + previous_fp + json.dumps(pages)).encode()).hexdigest()
-                candidates.append((self.engine_revision(previous_key, source_hash, previous_fp, False), previous_fp))
+                for prompt_version in PREVIOUS_ENGINE_PROMPTS:
+                    previous_fp = config_fingerprint(config, prompt_version)
+                    previous_key = hashlib.sha256((source_hash + previous_fp + json.dumps(pages)).encode()).hexdigest()
+                    candidates.append((self.engine_revision(previous_key, source_hash, previous_fp, False), previous_fp))
                 # 0.4.0 included the pacing setting in completed-archive keys.
                 for qps in dict.fromkeys([config["qps"], *range(1, 9)]):
                     old_fp = legacy_config_fingerprint(dict(config, qps=qps))

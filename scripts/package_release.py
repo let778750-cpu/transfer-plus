@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import subprocess
 import zipfile
-from section_engine import verify as verify_section_engine
+from section_engine import PATCHED, verify as verify_section_engine
 
 ROOT=Path(__file__).resolve().parents[1]
 VERSION=next(ast.literal_eval(n.value) for n in ast.parse((ROOT/'server/rmb/__init__.py').read_text()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='VERSION' for t in n.targets))
@@ -36,12 +36,13 @@ def archive(target, entries, extra=None):
 def main():
     p=argparse.ArgumentParser();p.add_argument('--runtime',type=Path,required=True)
     p.add_argument('--output',type=Path,default=ROOT/'dist');p.add_argument('--reuse-runtime',action='store_true')
+    p.add_argument('--engine-sha256',default=PATCHED,help='Expected native SHA-256 for a separately tested source build')
     a=p.parse_args();a.output.mkdir(parents=True,exist_ok=True)
     version=a.runtime/'versions'/VERSION
     required=[version/'python'/'python.exe',version/'server'/'launch.py',ROOT/'docs'/'ACCEPTANCE.md']
     if not all(p.is_file() for p in required):raise ValueError('Runtime or acceptance record missing')
     if not any((version/'resources'/'fonts').glob('*.ttf')):raise ValueError('Missing bundled fonts')
-    verify_section_engine(version/'python'/'Lib'/'site-packages')
+    verify_section_engine(version/'python'/'Lib'/'site-packages',a.engine_sha256)
     entries=[]
     for folder in ['python','server','licenses','resources']:
         entries += [(p,f'versions/{VERSION}/{folder}/{rel}') for p,rel in files(version/folder)]
@@ -73,6 +74,7 @@ def main():
     except subprocess.CalledProcessError:commit=None
     release={'version':PLUGIN_VERSION,'runtimeVersion':VERSION,'status':'candidate-until-acceptance-complete',
         'sourceBaseCommit':commit,'sourceState':'working-tree snapshot; see source archive manifest',
+        'nativeEngineSha256':a.engine_sha256,
         'sourceTreeSha256':hashlib.sha256(json.dumps(source_manifest,sort_keys=True).encode()).hexdigest(),
         'acceptanceRecord':'docs/ACCEPTANCE.md','acceptanceSha256':sha(ROOT/'docs'/'ACCEPTANCE.md'),
         'dependencies':dependencies,'artifacts':[{'file':f.name,'sha256':sha(f),'bytes':f.stat().st_size} for f in [xpi,runtime_zip,source_zip]]}

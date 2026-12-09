@@ -223,7 +223,7 @@
          for (index, paragraph) in values.iter().enumerate() {
              let id = ParagraphId { page, index };
              if translated.contains(&id) {
-@@ -241,31 +274,29 @@
+@@ -241,31 +274,32 @@
              {
                  continue;
              }
@@ -231,13 +231,16 @@
 +            // Keep section headings with their own following text. Figures, tables
 +            // and densely marked spans use the small upstream budget.
 +            let sensitive = paragraph.rich || paragraph.layout_label.as_deref()
-+                .is_some_and(|l| l.contains("caption") || l == "formula");
++                .is_some_and(|l| l.contains("caption") || l.contains("table") || l == "formula");
 +            let count = count_tokens(text);
 +            let separated = group.last().is_some_and(|last: &ParagraphId|
 +                is_body(values[last.index].layout_label.as_deref()) && is_body(paragraph.layout_label.as_deref())
 +                && different_columns(&values[last.index], paragraph)
 +                && matches!((values[last.index].box_y2, paragraph.box_y2), (Some(a), Some(b)) if b-a > 20.0));
-+            if (paragraph.title && (tokens > 100 || group.len() >= 4)) || separated {
++            // Start a separate detailed batch if preceding prose already used
++            // its budget. A late formula must not inherit a large prose group.
++            let exceeds_detailed = sensitive && !detailed && (tokens + count > 360 || group.len() >= 8);
++            if (paragraph.title && (tokens > 100 || group.len() >= 4)) || separated || exceeds_detailed {
 +                flush(&mut group, &mut tokens, &mut batches, &mut next_id);
 +                detailed = false;
 +            }
@@ -267,7 +270,7 @@
 -            next_id += 1;
 -        }
 +            tokens += count;
-+            let (limit, items) = if detailed { (360, 8) } else { (600, 12) };
++            let (limit, items) = if detailed { (360, 8) } else { (900, 16) };
 +            if tokens > limit || group.len() >= items {
 +                flush(&mut group, &mut tokens, &mut batches, &mut next_id);
 +                detailed = false;

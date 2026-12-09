@@ -4,9 +4,11 @@
 
 With a single click of "Translate" in Zotero, Transfer Plus produces a complete bilingual companion PDF that preserves the original layout and mathematical formulas: your paper is **never uploaded to any cloud parsing service** — BabelDOC 0.7.1 performs layout and typesetting locally, and only the text to be translated is sent to the LLM API you configure.
 
-## Source version 0.4.4
+## Source version 0.4.5
 
-Use the 0.4.4 Zotero plugin with the matching Windows runtime. The engine groups paragraphs by section and column order and uses smaller batches for captions and complex formulas. It retains paragraph IDs and checks scientific quantities and protected objects when placing translations back on the page. Previously completed documents remain available offline. See the [acceptance record](docs/ACCEPTANCE.md) for cold-start timings and translation checks. For a published version, install the matching files from Releases.
+Use the 0.4.5 Zotero plugin with the matching Windows runtime. Paragraphs are batched by section and column. Formulas, captions and tables use smaller batches. Chinese sentences can be reordered, split and wrapped around inline math. For supported legacy radicals, the engine moves the fraction, equals sign and adjacent decimal together. Identifiers confirmed in the source PDF can move as a unit. Translation checks distinguish twice the total cost from an increase. Existing PDFs remain available offline. Choose **Update translation** from the original attachment’s context menu to translate it again. [Full-document timings and accuracy checks](docs/ACCEPTANCE.md)
+
+For a published version, use the plugin and runtime specified together in its release notes.
 
 ## Demo
 
@@ -19,7 +21,7 @@ The original and translated PDFs open side by side for synchronized reading and 
 - **One-click translation**: a single "Translate" button performs the local archive check, gap detection, translation, full-PDF typesetting and in-place attachment update; once a translation exists the button toggles the bilingual pair, while re-audits and re-translations are triggered explicitly via "Update translation" in the context menu, reusing existing output and only filling gaps.
 - **In-place bilingual reading**: when a translation finishes, the same reading view automatically becomes an original/translation side-by-side pair, restored automatically after restarting Zotero; one click closes it back to the plain original and another reopens it instantly from the local archive, with the translation and annotations kept throughout.
 - **Papers never leave your machine**: BabelDOC 0.7.1 + onnxruntime parse and typeset locally — no queueing, no cloud OCR; only the text to translate is sent to the API you configure.
-- **Formula and numeric checks** validate placeholders, common measured quantities and decimal suffixes adjacent to protected glyphs. When a paragraph still fails validation after retry, the reader lists the retained source for review.
+- **Formula and numeric checks** validate placeholders, common measured quantities and decimal suffixes adjacent to protected glyphs. If retries drop markup from a long paragraph, recovery protects complete math objects or keeps definition and citation styles locally while translating their text. The reader lists paragraphs that still need review.
 - **In-place attachment update**: translations are written into the same Chinese attachment — atomic replacement that keeps the attachment ID and annotations; a backup is taken before every update.
 - **Resumable jobs & caching**: jobs can be cancelled and resumed; re-running with unchanged rules makes zero model requests. Measured locally on a 15-page paper: ~2.4 minutes cold start for full delivery, 0.14-second cache hit on the second click.
 - **Quota & rate-limit protection**: field-proven rate limiting, quota circuit breaker, `{{N}}` placeholder validation and cancellation semantics; the plugin pauses when quota is exhausted and never silently switches to paid plans.
@@ -36,7 +38,7 @@ The original and translated PDFs open side by side for synchronized reading and 
 
 ## Installation (3 steps)
 
-1. **Install the local service**: download `research-max-bilingual-runtime-0.4.0-win64.zip` from [Releases](../../releases), extract it to any temporary folder and run inside it:
+1. **Install the local service**: download the `research-max-bilingual-runtime-<version>-win64.zip` specified in the [release notes](../../releases), extract it to any temporary folder and run inside it:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File install-runtime.ps1
@@ -44,7 +46,7 @@ The original and translated PDFs open side by side for synchronized reading and 
 
    The script verifies the SHA256 of every file before installing (default location `D:\ZoteroTools\research-max-bilingual`, or `%LOCALAPPDATA%` if there is no D: drive; customize with `-RuntimeRoot <path>`).
 
-2. **Install the plugin**: download `research-max-bilingual-0.4.2.xpi`, then in Zotero choose **Tools → Plugins → gear icon (top right) → Install Plugin From File** and select the file.
+2. **Install the plugin**: download the `research-max-bilingual-<version>.xpi` from the same release notes, then in Zotero choose **Tools → Plugins → gear icon (top right) → Install Plugin From File** and select the file.
 
 3. **Configure the translation API**: open **Tools → 中文对照设置 (Bilingual Settings)**, choose "Custom (any OpenAI-compatible service)" and fill in the **API base URL** and **model** fields, or use a built-in preset as a shortcut, then paste your API key and click **Save**; use "Test connection" to verify. Any mainstream family works — GPT, Claude, Kimi, GLM, DeepSeek, Qwen, etc. — and the exact model is up to you, as long as it follows instructions reliably (strictly preserving the `{{N}}` math placeholders); a text-only model is sufficient.
 
@@ -101,7 +103,7 @@ npm run build   # build the XPI into dist/
 python -m unittest discover -s tests -p 'test_*.py'   # local service tests (Python 3.12)
 ```
 
-- `scripts/build_runtime.py`: builds the isolated runtime from a given Python 3.12 and font directory (dependencies locked in `server/requirements.lock`).
+- `scripts/build_runtime.py`: builds the isolated runtime from Python 3.12, fonts, locked dependencies and the shared engine patch. See the [native build instructions](engine-patches/README.md) for toolchain and wheel options.
 - `scripts/package_release.py --runtime <runtime dir>`: produces the XPI-matching runtime package, source archive, dependency inventory and SHA256 checksums; it refuses to package data, keys or papers.
 - See [engine-patches/README.md](engine-patches/README.md) for engine adaptation notes and [docs/CHANGELOG.md](docs/CHANGELOG.md) for the version history.
 

@@ -119,8 +119,8 @@ class ConfigStore:
         atomic_json(self.path, result)
         return self.read()
 
-SHIPPED_043_PROMPT = 'babeldoc-guarded-batch-v6'
-ENGINE_PROMPT_VERSION = 'babeldoc-section-batch-v1'
+PREVIOUS_ENGINE_PROMPTS = ('babeldoc-section-batch-v1', 'babeldoc-guarded-batch-v6')
+ENGINE_PROMPT_VERSION = 'babeldoc-section-metric-margins-v7'
 
 
 def legacy_config_fingerprint(config):
