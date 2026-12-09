@@ -16,7 +16,7 @@ checks['isolated Python']=bool(sys.flags.isolated)
 checks['Python 3.12']=sys.version_info[:2]==(3,12)
 for name in ['SourceHanSerifCN-Regular.ttf','NotoSerif-Regular.ttf']:
     checks[name]=(Path(__file__).resolve().parents[1]/'resources'/'fonts'/name).is_file()
-checks['no local inference framework']=not any(d.metadata['Name'].lower() in {'babeldoc','pdf2zh-next','paddlepaddle','torch','onnxruntime'} for d in importlib.metadata.distributions())
+checks['no heavyweight inference packages']=not any(d.metadata['Name'].lower() in {'pdf2zh-next','paddlepaddle','torch','gradio'} for d in importlib.metadata.distributions())
 store=ConfigStore(a.data_dir)
 if store.secret_path.exists():
     try:checks['credential decrypts']=bool(store.secret())

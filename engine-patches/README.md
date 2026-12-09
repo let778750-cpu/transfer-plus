@@ -24,6 +24,7 @@
 | 官方 Windows wheel 中的扩展 | `1fdb6a254f7881ada4cca83d206f0e82f71526a24f22a449285237ca58ca7c1b` |
 | 0.4.4 通过验收的扩展 | `ab207127c14fd9dbab265facc7ae2ee7c48345df40fe3f5c7d8a469f68001c5f` |
 | 0.4.5 实机测试的扩展 | `e1cf9a31c37f7586907332293677dc7b86bec56f4c92e27e05f3a666bd5fb294` |
+| 0.4.5 Windows 正式运行包中的扩展，由同一源码和补丁重建 | `9771d2140639f8c01466a0e4f7d0ff2fe39140b26f129a6f4241ebbfba7d3d4d` |
 
 也可以独立重建 wheel。请取上游完整提交（含 Cargo.lock），将本仓库中的补丁应用到其根目录，再用 maturin 构建。Windows 环境需预先安装 Python、Rust 和与目标 ABI 匹配的原生编译工具。下面的 PowerShell 命令从本仓库根目录执行，使用单独的上游检出目录。
 

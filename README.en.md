@@ -4,11 +4,11 @@
 
 With a single click of "Translate" in Zotero, Transfer Plus produces a complete bilingual companion PDF that preserves the original layout and mathematical formulas: your paper is **never uploaded to any cloud parsing service** — BabelDOC 0.7.1 performs layout and typesetting locally, and only the text to be translated is sent to the LLM API you configure.
 
-## Source version 0.4.5
+## Current release 0.4.5
 
 Use the 0.4.5 Zotero plugin with the matching Windows runtime. Paragraphs are batched by section and column. Formulas, captions and tables use smaller batches. Chinese sentences can be reordered, split and wrapped around inline math. For supported legacy radicals, the engine moves the fraction, equals sign and adjacent decimal together. Identifiers confirmed in the source PDF can move as a unit. Translation checks distinguish twice the total cost from an increase. Existing PDFs remain available offline. Choose **Update translation** from the original attachment’s context menu to translate it again. [Full-document timings and accuracy checks](docs/ACCEPTANCE.md)
 
-For a published version, use the plugin and runtime specified together in its release notes.
+**[Download 0.4.5](https://github.com/let778750-cpu/transfer-plus/releases/tag/v0.4.5)**. Windows users need both the runtime ZIP and the Zotero XPI for this version. Users upgrading from 0.4.2 also need to upgrade their local runtime. [Version history](docs/CHANGELOG.md)
 
 ## Demo
 
@@ -37,6 +37,8 @@ The original and translated PDFs open side by side for synchronized reading and 
 | Translation API | An API key for any OpenAI-compatible LLM API (GPT, Claude, Kimi, GLM, DeepSeek, Qwen, etc. — the exact model is your choice; API base URL and model are freely configurable) |
 
 ## Installation (3 steps)
+
+When upgrading, let ongoing translations finish and exit Zotero first. Install into your existing runtime location to keep using your API settings and translation archives.
 
 1. **Install the local service**: download the `research-max-bilingual-runtime-<version>-win64.zip` specified in the [release notes](../../releases), extract it to any temporary folder and run inside it:
 
@@ -106,5 +108,7 @@ python -m unittest discover -s tests -p 'test_*.py'   # local service tests (Pyt
 - `scripts/build_runtime.py`: builds the isolated runtime from Python 3.12, fonts, locked dependencies and the shared engine patch. See the [native build instructions](engine-patches/README.md) for toolchain and wheel options.
 - `scripts/package_release.py --runtime <runtime dir>`: produces the XPI-matching runtime package, source archive, dependency inventory and SHA256 checksums; it refuses to package data, keys or papers.
 - See [engine-patches/README.md](engine-patches/README.md) for engine adaptation notes and [docs/CHANGELOG.md](docs/CHANGELOG.md) for the version history.
+
+Each [GitHub release](https://github.com/let778750-cpu/transfer-plus/releases) is tagged at its source commit. The notes describe user-visible changes, validation scope, required upgrade files and the changes since the preceding version. Installable releases include the XPI, matching Windows runtime, source archive and SHA-256 checksums. Historical source-only releases are labeled in their titles.
 
 v0.4.0 is the first public release.

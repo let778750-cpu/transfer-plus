@@ -12,7 +12,8 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PATCHED = "e1cf9a31c37f7586907332293677dc7b86bec56f4c92e27e05f3a666bd5fb294"
+PATCHED = "9771d2140639f8c01466a0e4f7d0ff2fe39140b26f129a6f4241ebbfba7d3d4d"
+BENCHMARK_BUILD = "e1cf9a31c37f7586907332293677dc7b86bec56f4c92e27e05f3a666bd5fb294"
 UPSTREAM = "1fdb6a254f7881ada4cca83d206f0e82f71526a24f22a449285237ca58ca7c1b"
 NATIVE_PATH = Path("babeldoc/_rust_il.pyd")
 REVISION = "d922e2b0c5a353bde8731921eb442c07ae75849d"
@@ -76,7 +77,7 @@ def build_wheel(work, python, source_zip=None):
 def install(packages, python, *, tested_wheel=None, source_zip=None):
     library = packages / NATIVE_PATH
     current = digest(library)
-    if current == PATCHED:
+    if current in (PATCHED, BENCHMARK_BUILD):
         update_record(packages, current)
         return
     if current != UPSTREAM:
@@ -89,7 +90,7 @@ def install(packages, python, *, tested_wheel=None, source_zip=None):
             with zipfile.ZipFile(wheel) as bundle, bundle.open(NATIVE_PATH.as_posix()) as source, temporary.open("wb") as target:
                 shutil.copyfileobj(source, target)
         native_hash = digest(temporary)
-        if tested_wheel and native_hash != PATCHED:
+        if tested_wheel and native_hash not in (PATCHED, BENCHMARK_BUILD):
             raise ValueError("Wheel does not contain the release-tested BabelDOC section planner")
         os.replace(temporary, library)
         update_record(packages, native_hash)

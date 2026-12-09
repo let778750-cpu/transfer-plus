@@ -4,11 +4,11 @@
 
 在 Zotero 里单击一次"翻译"，即可得到整份保留版式与数学公式的中文对照 PDF：论文**不再上传任何云端解析服务**，BabelDOC 0.7.1 在本机完成布局与排版，仅待译文本发送至你自己配置的大模型接口。
 
-## 源码版 0.4.5
+## 当前版本 0.4.5
 
 Zotero 插件与 Windows 本地运行服务配套使用 0.4.5。正文按章节和栏序分批翻译，公式、图注和表格采用较小的批次。中文可以调整句序、拆句和换行。对能从字形和笔画确认的旧式行内根式，排版器将分子、分母、等号与紧邻的小数成组移动。原文可确认的代码名称可整体移动，明确表示两倍总成本的比较会核验总量关系。已经交付的译文仍可离线打开，右键原附件选择“更新译文”可按新规则重译。[全文实测与准确性记录](docs/ACCEPTANCE.md)
 
-使用已发布版本时，请按该次发布说明选择配套的插件和运行服务。
+**[下载 0.4.5 安装包](https://github.com/let778750-cpu/transfer-plus/releases/tag/v0.4.5)**。Windows 用户需要同一版本的运行包 ZIP 和 Zotero 插件 XPI。0.4.2 的用户也需要升级本机运行服务。[各版更新记录](docs/CHANGELOG.md)
 
 ## 演示
 
@@ -37,6 +37,8 @@ Zotero 插件与 Windows 本地运行服务配套使用 0.4.5。正文按章节�
 | 翻译接口 | 任意 OpenAI 兼容大模型 API 的密钥（GPT、Claude、Kimi、GLM、DeepSeek、Qwen 等均可，具体型号由你自选；API 地址与模型完全自定义） |
 
 ## 安装（三步）
+
+升级前先等正在进行的翻译完成，再退出 Zotero。使用原安装目录可继续使用已有的接口设置和译文存档。
 
 1. **安装本机服务**：从 [Releases](../../releases) 下载所选版本配套的 `research-max-bilingual-runtime-<版本>-win64.zip`，解压到任意临时目录，在其中运行：
 
@@ -106,5 +108,7 @@ python -m unittest discover -s tests -p 'test_*.py'   # 本机服务测试（Pyt
 - `scripts/build_runtime.py`：从指定 Python 3.12 和字体构建运行环境，使用锁定依赖与通用引擎补丁。原生工具链与可复用的 wheel 见[构建说明](engine-patches/README.md)。
 - `scripts/package_release.py --runtime <运行目录>`：生成 XPI 配套运行包、源码包、依赖清单与 SHA256；禁止打包数据、密钥与论文。
 - 引擎适配说明见 [engine-patches/README.md](engine-patches/README.md)，版本历史见 [docs/CHANGELOG.md](docs/CHANGELOG.md)。
+
+每个正式版本在 [GitHub Releases](https://github.com/let778750-cpu/transfer-plus/releases) 以版本标签对应源码提交。发布说明列出用户可见的变化、实测范围、升级所需文件和上一版本的差异链接。带安装包的版本同时提供 XPI、配套 Windows 运行包、源码和 SHA-256 清单。仅归档源码的历史版本在标题中标明。
 
 v0.4.0 是首个公开发布版本。

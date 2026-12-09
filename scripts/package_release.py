@@ -72,7 +72,7 @@ def main():
     if not xpi.exists():raise ValueError('Build XPI first')
     try:commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,encoding='utf-8').strip()
     except subprocess.CalledProcessError:commit=None
-    release={'version':PLUGIN_VERSION,'runtimeVersion':VERSION,'status':'candidate-until-acceptance-complete',
+    release={'version':PLUGIN_VERSION,'runtimeVersion':VERSION,'status':'packaged',
         'sourceBaseCommit':commit,'sourceState':'working-tree snapshot; see source archive manifest',
         'nativeEngineSha256':a.engine_sha256,
         'sourceTreeSha256':hashlib.sha256(json.dumps(source_manifest,sort_keys=True).encode()).hexdigest(),
