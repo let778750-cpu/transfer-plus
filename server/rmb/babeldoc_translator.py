@@ -174,9 +174,9 @@ def checked_batch(sources, raw, bindings=None):
     return json.dumps(normalized, ensure_ascii=False), missing
 
 
-def make_translator(config, secret, check=lambda: None, source_pages=(), source_links=()):
+def make_translator(config, secret, check=lambda: None, source_pages=(), source_links=(), subscripts=None):
     source_pages = tuple(source_pages)
-    identifiers = SourceIdentifiers(source_pages, source_links)
+    identifiers = SourceIdentifiers(source_pages, source_links, subscripts)
     from babeldoc.translator.translator import BaseTranslator
     from openai import OpenAI
 

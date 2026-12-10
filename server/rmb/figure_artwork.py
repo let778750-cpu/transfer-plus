@@ -133,6 +133,25 @@ def _safe_to_cover(source, target, rect):
     return True
 
 
+def _white_underlay(rect, source, target, scale):
+    # A fractional white rectangle can leave the old border showing through
+    # its antialiased edge. Align only the white paint to the comparison grid.
+    matrix = fitz.Matrix(scale, scale)
+    aligned = fitz.Rect((rect * matrix).irect) * ~matrix & source.rect
+    if rect == aligned:
+        return rect
+    fine = fitz.Matrix(2 * scale, 2 * scale)
+    outer, inner = (aligned * fine).irect, (rect * fine).irect
+    for page in (source, target):
+        pixels = _pixels(page, aligned, 2 * scale)
+        x0, x1 = inner.x0 - outer.x0, inner.x1 - outer.x0
+        y0, y1 = inner.y0 - outer.y0, inner.y1 - outer.y0
+        margins = (pixels[:y0], pixels[y1:], pixels[:, :x0], pixels[:, x1:])
+        if any(np.any(strip != 255) for strip in margins):
+            return rect
+    return aligned
+
+
 def recover_figure_artwork(original, result, figures, check):
     """Graft verified original vectors for changed interiors on matching pages."""
     from contextlib import ExitStack
@@ -171,7 +190,8 @@ def recover_figure_artwork(original, result, figures, check):
                 cropped.insert_pdf(original, from_page=number, to_page=number,
                                    links=False, annots=False, widgets=False)
                 cropped[0].clip_to_rect(rect)
-                stage.draw_rect(rect, color=None, fill=(1, 1, 1), width=0)
+                backing = _white_underlay(rect, source, target, scale)
+                stage.draw_rect(backing, color=None, fill=(1, 1, 1), width=0)
                 stage.show_pdf_page(rect, cropped, 0, clip=rect)
             # Verify the whole resulting page against the two actual inputs.
             # A redaction crossing the region boundary or a broken clipping

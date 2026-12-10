@@ -1,9 +1,24 @@
+import sys
 import unittest
+from pathlib import Path
 import pymupdf as fitz
-from rmb.figure_artwork import audit_figure_page, recover_figure_artwork
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
+from rmb.figure_artwork import _white_underlay, audit_figure_page, recover_figure_artwork
 
 
 class OriginalArtworkTests(unittest.TestCase):
+    def test_fractional_underlay_expands_only_into_verified_white_margin(self):
+        with fitz.open() as src, fitz.open() as out:
+            source, target = src.new_page(), out.new_page()
+            box = fitz.Rect(60.6, 90.5, 130.4, 180.1)
+            backing = _white_underlay(box, source, target, 1.5)
+            self.assertTrue(backing.contains(box))
+            self.assertGreater(backing.width, box.width)
+            for page in (target, source):
+                page.draw_line((60.15, 105), (60.15, 145), width=.18)
+                self.assertEqual(_white_underlay(box, source, target, 1.5), box)
+
     def test_reopen_original_vector_fidelity_and_neighbouring_links(self):
         with fitz.open() as src, fitz.open() as out:
             box = fitz.Rect(40, 60, 260, 210)

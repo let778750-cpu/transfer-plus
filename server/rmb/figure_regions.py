@@ -95,6 +95,34 @@ def _bounds(lines):
     return rect
 
 
+def _unify_printed_captions(layout, lines):
+    """Give a printed caption one layout ID, including the final glyph of each line."""
+    import numpy as np
+
+    candidates = [b for b in layout.boxes if layout.names[b.cls] in
+                  {"figure_caption", "caption", "caption_hybrid"}]
+    for line in lines:
+        match = _CAPTION.match(line.text)
+        if not match or (match.group(1) or match.group(3)).casefold().startswith(("tab", "表")):
+            continue
+        printed = _bounds(_caption_lines(line, lines))
+        matching = [b for b in candidates
+                    if min(_overlap(printed, fitz.Rect(tuple(b.xyxy))),
+                           _overlap(fitz.Rect(tuple(b.xyxy)), printed)) >= .88]
+        if not matching:
+            continue
+        # Keep a more generous detector extent. The native parser assigns every
+        # glyph to a layout ID; two copies of one box can split a word in half.
+        owner = max(matching, key=lambda b: b.conf)
+        bounds = printed + (-.5, -.5, .5, .5)
+        for box in matching:
+            bounds |= fitz.Rect(tuple(box.xyxy))
+            candidates.remove(box)
+            if box is not owner:
+                layout.boxes.remove(box)
+        owner.xyxy = np.array(tuple(bounds), dtype=np.float32)
+
+
 def _external_caption(first, figure, lines):
     """Keep a connected caption paragraph in a single native layout region."""
     left = _caption_lines(first, lines)
@@ -169,12 +197,46 @@ def _has_artwork(page, figure):
              or max(p.y0 for p in shapes) >= min(p.y1 for p in shapes)))
 
 
+def _framed_artwork(page, figure, titles):
+    """Recover a typeset title when the detector has cropped a framed diagram."""
+    crossing = [title for title in titles if _overlap(title, figure) < 0.9
+                and title.x0 >= figure.x0 and title.x1 <= figure.x1
+                and min(abs(title.y1 - figure.y0), abs(title.y0 - figure.y1)) <= title.height]
+    if not crossing:
+        return figure
+    panels, outlines = [], []
+    for path in page.get_cdrawings():
+        if len(path["items"]) != 1 or path["items"][0][0] != "re":
+            continue
+        box = fitz.Rect(path["rect"])
+        if min(_overlap(box, figure), _overlap(figure, box)) < 0.88:
+            continue
+        if any(abs(a - b) > 24 for a, b in zip(box, figure)):
+            continue
+        if "f" in path["type"]:
+            panels.append(box)
+        if "s" in path["type"]:
+            outlines.append(box)
+    for panel in panels:
+        # A native backdrop and a nearly coincident rectangular frame identify
+        # the original extent. A nearby heading on plain paper is insufficient.
+        matching_titles = [title for title in crossing if panel.contains(title)]
+        if any(min(_overlap(panel, edge), _overlap(edge, panel)) >= 0.94
+               and any(edge.intersects(title) for title in matching_titles) for edge in outlines):
+            return (figure | panel) & page.rect
+    return figure
+
+
 def _regions(page, layout):
+    if not any(layout.names[b.cls] in _FIGURE | {"figure_caption", "caption", "caption_hybrid"}
+               for b in layout.boxes):
+        return [], []
+    lines = _source_lines(page)
+    _unify_printed_captions(layout, lines)
     detections = [(layout.names[b.cls], float(b.conf), fitz.Rect(tuple(b.xyxy))) for b in layout.boxes]
     figures = [(conf, rect) for name, conf, rect in detections if name in _FIGURE and not rect.is_empty]
     if not figures:
         return [], []
-    lines = _source_lines(page)
     headings = []
     for line in lines:
         m = _CAPTION.match(line.text)
@@ -182,6 +244,7 @@ def _regions(page, layout):
             prefix = (m.group(1) or m.group(3)).casefold()
             headings.append(("table" if prefix.startswith("tab") or prefix == "表" else "figure", line))
     tables = [(conf, box) for name, conf, box in detections if name in _TABLE]
+    titles = [box for name, _, box in detections if name == "title"]
     recorded, captions = [], []
     for conf, figure in figures:
         nearby = sorted((_beside(figure, line.box), kind) for kind, line in headings)
@@ -194,6 +257,8 @@ def _regions(page, layout):
         if any(score >= conf and min(_overlap(figure, table), _overlap(table, figure)) >= 0.7
                for score, table in tables):
             continue
+        if nearest == "figure":
+            figure = _framed_artwork(page, figure, titles)
         # Preserve neighboring body columns, tables and all explicitly detected
         # captions, including portions erroneously swallowed by the figure box.
         avoid = [box for name, _, box in detections if name in _CAPTION_LAYOUTS]

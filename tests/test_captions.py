@@ -135,6 +135,18 @@ class CaptionTests(unittest.TestCase):
             issues = audit_caption_page(src[0], dst[0], [(50,172,220,189)], [(40,50,230,170)])
             self.assertEqual([item["reason"] for item in issues], ["figure_caption_no_text"])
 
+    def test_caption_detects_isolated_original_word_ending(self):
+        import pymupdf as fitz
+        with fitz.open() as src, fitz.open() as out:
+            head = "Figure 2: Connections among the problems addresse"
+            src.new_page().insert_text((20, 100), head + "d", fontsize=10)
+            page = out.new_page()
+            page.insert_text((20, 100), "图2：问题之间的联系", fontname="china-s", fontsize=10)
+            self.assertFalse(audit_caption_page(src[0], page))
+            x = 20 + fitz.get_text_length(head, fontsize=10)
+            page.insert_text((x, 100), "d", fontsize=10)
+            self.assertEqual(audit_caption_page(src[0], page)[0]["reason"], "source_word_split_between_paragraphs")
+
     def test_final_pdf_matches_its_own_column_and_caption_body(self):
         import pymupdf
         def make(source, target_at_caption=True):

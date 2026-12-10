@@ -11,6 +11,8 @@ const labels:Record<string,string>={
   caption_panel_changed:'分图编号或说明不对应',caption_citation_changed:'图注中的文献来源不对应',
   variable_role_changed:'变量与说明对象不对应',source_cost_ratio_conflict:'原文价格与倍数关系待核对',
   cost_ratio_changed:'成本倍数待核对',
+  bibliography_review:'参考文献待核对',reference_text_changed:'参考文献原文或位置待核对',
+  reference_geometry_changed:'参考文献页面位置待核对',reference_link_changed:'参考文献原始链接待核对',
   unit_across_pages:'跨页计量单位待核对',
   metric_score_changed:'PDF 中的指标数值待核对',
   rotated_label_review:'旋转文字待核对',rotated_label_unlocated:'旋转文字位置待核对',

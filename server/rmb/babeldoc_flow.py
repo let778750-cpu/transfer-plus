@@ -91,11 +91,15 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
     with pymupdf.open(source) as doc:
         n_pages = doc.page_count
         page_sizes, source_words, source_pages = [], 0, []
+        from .subscripts import printed_subscripts, unique_subscripts
         source_links = set()
+        script_observations = []
         for page in doc:
             check()
             page_sizes.append((round(page.rect.width, 1), round(page.rect.height, 1)))
-            content = page.get_text()
+            textpage = page.get_textpage(flags=pymupdf.TEXTFLAGS_TEXT)
+            content = page.get_text(textpage=textpage)
+            script_observations.extend(printed_subscripts(textpage))
             source_words += len(content.split())
             source_pages.append(content)
             if "://" in content:
@@ -105,6 +109,7 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
     engine_source, inline_formulas = prepare_math(source, out_dir / "input.pdf")
 
     source_done = time.monotonic()
+    from .bibliography import protect_bibliography
     from .figure_regions import protect_figure_regions
     from .layout_model import load_layout_model
     from .pdf_write_workers import install as install_write_workers
@@ -114,12 +119,15 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
 
     install_write_workers()
     imports_done = time.monotonic()
-    translator = make_translator(config, store.secret(), check=check, source_pages=source_pages, source_links=source_links)
+    translator = make_translator(config, store.secret(), check=check, source_pages=source_pages, source_links=source_links,
+                                 subscripts=unique_subscripts(source_pages, script_observations))
     progress("正在加载本地版面模型", 8, "parsing")
     model_start = time.monotonic()
     layout_model = add_math_boxes(load_layout_model(), inline_formulas)
     figures, caption_areas = {}, {}
     layout_model = protect_figure_regions(layout_model, figures, caption_areas)
+    reference_areas = {}
+    layout_model = protect_bibliography(layout_model, reference_areas)
     t0 = time.monotonic()
     stage_times = {}
     stage_starts = {}
@@ -159,6 +167,7 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
         raise RuntimeError("engine_no_output")
     verifying = time.monotonic()
     progress("正在核验产物", 92, "verifying")
+    from .reference_checks import audit_reference_page, restore_reference_links, running_margins
     from .rotated_labels import restore_rotated_labels
     from .figure_artwork import audit_figure_page, recover_figure_artwork
     with pymupdf.open(source) as original, pymupdf.open(mono) as out_doc:
@@ -169,23 +178,30 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
                 raise RuntimeError(f"page_size_changed:{i + 1}")
         labels = restore_rotated_labels(original, out_doc, check=check, figures=figures)
         repaired_artwork = recover_figure_artwork(original, out_doc, figures, check)
-        if labels["restored"] or repaired_artwork:
+        restored_links = restore_reference_links(original, out_doc, reference_areas, check)
+        if labels["restored"] or repaired_artwork or restored_links:
             mono = out_dir / "verified-labels.pdf"
             out_doc.save(mono, garbage=1, deflate=True)
     from .captions import audit_caption_page
     with pymupdf.open(source) as original, pymupdf.open(mono) as out_doc:
-        cjk_pages = 0
+        cjk_pages = prose_pages = 0
+        margins = running_margins(original, reference_areas)
+        reference_issues = []
         score_issues, artwork_issues, caption_issues = [], [], []
         for i, page in enumerate(out_doc.pages()):
             check()
             artwork_issues.extend(audit_figure_page(original[i], page, figures.get(i, ()), caption_areas.get(i, ())))
             caption_issues.extend(audit_caption_page(original[i], page, caption_areas.get(i, ()), figures.get(i, ())))
             output_text = page.get_text()
-            cjk_pages += any("一" <= ch <= "鿿" for ch in output_text)
+            only_references, findings = audit_reference_page(original[i], page, reference_areas.get(i, ()), margins)
+            reference_issues.extend(findings)
+            if not only_references:
+                prose_pages += 1
+                cjk_pages += any("一" <= ch <= "鿿" for ch in output_text)
             for change in changed_scores(source_pages[i], output_text):
                 score_issues.append({"type": "metric_score_changed", "page": i + 1, "excerpt": change})
-        if cjk_pages < max(1, int(n_pages * 0.6)):
-            raise RuntimeError(f"translation_missing:{cjk_pages}/{n_pages}")
+        if prose_pages and cjk_pages < max(1, int(prose_pages * 0.6)):
+            raise RuntimeError(f"translation_missing:{cjk_pages}/{prose_pages}")
 
     check()
     mono.replace(job / "result.pdf")
@@ -194,7 +210,7 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
 
     seconds = round(time.monotonic() - t0, 1)
     kept = len(translator.kept_original)
-    issues = paragraph_issues(translator.kept_original, source_pages) + score_issues + labels["issues"] + artwork_issues + caption_issues
+    issues = paragraph_issues(translator.kept_original, source_pages) + score_issues + labels["issues"] + artwork_issues + caption_issues + reference_issues
     unresolved_labels = sum(issue["count"] for issue in labels["issues"])
     report = {
         "schema": 2,
@@ -210,9 +226,11 @@ def run_pipeline(source, job, data_dir, state, config, store, progress, check):
                     + (f"，{len(score_issues)} 处指标数值待核对" if score_issues else "")
                     + (f"，{unresolved_labels} 处旋转文字待核对" if unresolved_labels else "")
                     + (f"，{len(artwork_issues)} 处图内显示待核对" if artwork_issues else "")
-                    + (f"，{len(caption_issues)} 处图注待核对" if caption_issues else "")),
+                    + (f"，{len(caption_issues)} 处图注待核对" if caption_issues else "")
+                    + (f"，{len(reference_issues)} 处参考文献待核对" if reference_issues else "")),
         "layoutChecks": {"restoredRotatedLabels": labels["restored"], "unresolvedRotatedLabels": unresolved_labels,
-                         "restoredFigureRegions": repaired_artwork},
+                         "restoredFigureRegions": repaired_artwork, "referencePages": len(reference_areas),
+                         "referenceOnlyPages": n_pages - prose_pages, "restoredReferenceLinks": restored_links},
         "coverage": {
             "total": max(1, source_words),
             "pdf": max(1, source_words),

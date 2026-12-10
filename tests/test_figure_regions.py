@@ -73,6 +73,34 @@ class FigureRegionTests(unittest.TestCase):
         self.page.insert_text((55, 120), "An ordinary paragraph with a reported difference.", fontsize=10)
         self.assertEqual(_regions(self.page, layout(("figure", .91, [40, 98, 300, 190]))), ([], []))
 
+    def test_duplicate_caption_predictions_cannot_split_the_last_letter(self):
+        self.page.insert_text((40, 230), "Figure 2: Relations among the research topics addressed\nusing the two methods.", fontsize=9)
+        lines = self.page.get_text("dict")["blocks"][0]["lines"]
+        printed = fitz.Rect(lines[0]["bbox"]) | fitz.Rect(lines[1]["bbox"])
+        left = printed + (-1, -1, -2.4, 1)
+        right = printed + (-1, -1, .2, 1)
+        result = layout(("figure", .87, [38,70,310,215]), ("figure_caption", .91, left),
+                        ("figure_caption", .85, right), ("figure_caption", .73, [45,275,310,287]))
+        _regions(self.page, result)
+        captions = [fitz.Rect(tuple(b.xyxy)) for b in result.boxes if result.names[b.cls] == "figure_caption"]
+        self.assertEqual(len(captions), 2)
+        self.assertTrue(captions[0].contains(printed))
+        self.assertEqual(captions[1], fitz.Rect(45,275,310,287))
+
+    def test_cropped_diagram_title_belongs_to_its_native_framed_panel(self):
+        self.page.insert_text((140, 80), "Search and rerank", fontsize=9)
+        self.page.insert_text((58, 280), "Figure 4: Two-stage information retrieval.", fontsize=9)
+        layout_boxes = layout(("figure", .91, [46, 78, 344, 260]),
+                              ("title", .90, [140, 70, 230, 82]))
+        # Without the drawn frame the nearby heading must stay translatable.
+        figures, _ = _regions(self.page, layout_boxes)
+        self.assertFalse(any(q.contains(fitz.Point(156, 74)) for q in figures))
+        self.page.draw_rect((42, 66, 348, 262), color=None, fill=(.94, .94, .94), overlay=False)
+        self.page.draw_rect((44, 73, 346, 260), color=(0, 0, 0))
+        figures, _ = _regions(self.page, layout_boxes)
+        self.assertTrue(any(q.contains(fitz.Rect(140, 70, 230, 82)) for q in figures))
+        self.assertFalse(any(q.contains(fitz.Point(87, 278)) for q in figures))
+
     def test_document_wrapper_publishes_native_class_and_keeps_detector_object(self):
         raw = layout(("figure", .91, [45, 80, 240, 220]), ("figure_caption", .78, [50, 224, 231, 240]))
         model = SimpleNamespace(handle_document=lambda *_: iter([(SimpleNamespace(page_number=0), raw)]))

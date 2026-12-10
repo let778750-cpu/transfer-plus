@@ -120,7 +120,7 @@ class ConfigStore:
         return self.read()
 
 PREVIOUS_ENGINE_PROMPTS = ('babeldoc-section-batch-v1', 'babeldoc-guarded-batch-v6', 'babeldoc-section-metric-margins-v7')
-ENGINE_PROMPT_VERSION = 'babeldoc-original-figures-captions-v8'
+ENGINE_PROMPT_VERSION = 'babeldoc-original-figures-references-v10'
 
 
 def legacy_config_fingerprint(config):

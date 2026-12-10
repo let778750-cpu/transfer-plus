@@ -3,6 +3,7 @@ export function coverageText(report:any){
   const c=report.coverage;if(!c?.total)return '待译内容覆盖尚未统计';
   if(report.pipeline === "babeldoc-engine-v1" && Number.isInteger(c.keptOriginalParagraphs)){
     const parts=[`中文 PDF · ${report.pages} 页`];
+    if(report.layoutChecks?.referencePages)parts.push('参考文献保留原文');
     if(c.keptOriginalParagraphs)parts.push(`保留原文待核对 ${c.keptOriginalParagraphs} 段`);
     const labels=report.layoutChecks?.unresolvedRotatedLabels;
     if(labels)parts.push(`旋转文字待核对 ${labels} 处`);
@@ -10,6 +11,8 @@ export function coverageText(report:any){
     if(figures)parts.push(`原图显示待核对 ${figures} 处`);
     const captions=report.issues?.filter((issue:any)=>issue.type==='figure_caption_review').length;
     if(captions)parts.push(`图注待核对 ${captions} 处`);
+    const refs=report.issues?.filter((issue:any)=>issue.type==='bibliography_review').length;
+    if(refs)parts.push(`参考文献待核对 ${refs} 处`);
     const scores=report.issues?.filter((issue:any)=>issue.type==='metric_score_changed').length;
     if(scores)parts.push(`指标数值待核对 ${scores} 处`);
     return parts.join(' · ');
@@ -27,7 +30,7 @@ export function reviewIssues(report:any){
   const result:any[]=[];const byUnit=new Map<string,any>();const byRegion=new Map<string,any>();
   const add=(value:any,inferred=false)=>{
     if(!value||typeof value!=='object')return;
-    if(['rotated_label_review','figure_artwork_review','figure_caption_review'].includes(value.type)){
+    if(['rotated_label_review','figure_artwork_review','figure_caption_review','bibliography_review'].includes(value.type)){
       result.push({page:value.page,types:[value.reason||value.type],excerpt:value.excerpt,fallback:null});
       return;
     }

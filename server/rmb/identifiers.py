@@ -3,6 +3,8 @@ import ast
 from collections import Counter, defaultdict
 import re
 
+from .subscripts import restored_subscript, subscript_bindings
+
 _WORD = r"[A-Za-z][A-Za-z0-9]*"
 _PRINTED = re.compile(rf"(?<![A-Za-z0-9_]){_WORD}(?:_{_WORD})+(?![A-Za-z0-9_])")
 _TAG = re.compile(r"<b\d+>")
@@ -57,10 +59,11 @@ def _neighbors(text, match):
 
 
 class SourceIdentifiers:
-    def __init__(self, pages, links=()):
+    def __init__(self, pages, links=(), subscripts=None):
         pages = tuple(pages)
         from .linked_text import printed_links
         self.links = printed_links(pages, links)
+        self.subscripts = subscripts or {}
         self.examples = defaultdict(set)
         self.standalone_literals = set()
         standalone_names, inline_names = set(), set()
@@ -132,6 +135,7 @@ class SourceIdentifiers:
         from .linked_text import link_bindings
         names = link_bindings(source, self.links) if "://" in source else {}
         names.update(self._identifier_bindings(source))
+        names.update(subscript_bindings(source, self.subscripts))
         return names
 
     def _identifier_bindings(self, source):
@@ -171,6 +175,7 @@ def restore_identifiers(output, bindings):
     if not bindings or not isinstance(output, str):
         return output
     for name, tagged in bindings.items():
+        tagged, output = restored_subscript(name, tagged, output)
         bare = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])")
         marker = f"⟦{name}⟧"
         if marker in output:

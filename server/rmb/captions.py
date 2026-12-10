@@ -142,6 +142,23 @@ def _near(box, other):
             abs((yy + bb) - (y + bottom)) <= max(10, 2 * max(bottom - y, bb - yy)))
 
 
+def _detached_word_tail(source, rect, candidates):
+    """An isolated letter at its old coordinates can be the unremoved end of a word."""
+    import pymupdf as fitz
+    area = fitz.Rect(rect) + (-1, -1, 1, 1)
+    tails = [(box, text) for box, text, _ in candidates
+             if re.fullmatch(r"[a-z]{1,2}", text) and area.contains(fitz.Rect(box))]
+    if not tails:
+        return False
+    for left, top, right, bottom, word, *_ in source.get_text("words", clip=area):
+        if re.fullmatch(r"[a-z]{4,}", word) and any(
+                word.endswith(tail) and box[0] > left + 1
+                and max(abs(box[1] - top), abs(box[2] - right), abs(box[3] - bottom)) < .6
+                for box, tail in tails):
+            return True
+    return False
+
+
 def audit_caption_page(source, output, caption_boxes=(), figures=()):
     """Match a printed caption lead to its Chinese counterpart near the original baseline."""
     import pymupdf as fitz
@@ -175,6 +192,12 @@ def audit_caption_page(source, output, caption_boxes=(), figures=()):
         return issues
     candidates = list(_lines(output))
     for rect, head, excerpt, following in originals:
+        caption_area = next((box | fitz.Rect(rect) for box in known
+                             if (box + (-2, -2, 2, 2)).contains(fitz.Rect(rect))), rect)
+        if _detached_word_tail(source, caption_area, candidates):
+            issues.append({"type": "figure_caption_review", "reason": "source_word_split_between_paragraphs",
+                           "page": source.number + 1, "excerpt": excerpt[:140], "region": list(rect)})
+            continue
         found = False
         for box, target, next_lines in candidates:
             if not _near(rect, box):

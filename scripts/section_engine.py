@@ -12,7 +12,7 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PATCHED = "f4d1f2f1902eefb3e526f8f883a42073466b42d6125659b29ebe90ce6b6f26a4"
+PATCHED = "9ed054ef5f242aadc930168e4cc5c0d9932b30e7fe5bed92674779632be3dd49"
 UPSTREAM = "1fdb6a254f7881ada4cca83d206f0e82f71526a24f22a449285237ca58ca7c1b"
 NATIVE_PATH = Path("babeldoc/_rust_il.pyd")
 REVISION = "d922e2b0c5a353bde8731921eb442c07ae75849d"
@@ -66,7 +66,7 @@ def build_wheel(work, python, source_zip=None):
     source = work / f"BabelDOC-{REVISION}"
     # A user-supplied TEMP may be inside another Git worktree.
     subprocess.run(["git", "init", "--quiet"], cwd=source, check=True)
-    for patch in ("section-batches.patch", "form-order.patch", "figure-regions.patch"):
+    for patch in ("section-batches.patch", "form-order.patch", "figure-regions.patch", "bibliography.patch"):
         subprocess.run(["git", "apply", str(ROOT / "engine-patches" / patch)], cwd=source, check=True)
     subprocess.run(["maturin", "build", "--locked", "--release", "-i", str(python), "--out", str(work)],
                    cwd=source, check=True)

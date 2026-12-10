@@ -1,0 +1,19 @@
+--- a/rust/p2_stages/src/shared/layout_helper.rs
++++ b/rust/p2_stages/src/shared/layout_helper.rs
+@@ -263,6 +263,7 @@
+ }
+ 
+ const DEFAULT_LAYOUT_PRIORITY: &[&str] = &[
++    "protected_bibliography",
+     "number",
+     "reference",
+     "reference_content",
+@@ -380,7 +381,7 @@
+                 // A narrow boundary intersection must not absorb a caption or
+                 // part of a word from a neighbouring column. Everything else
+                 // retains its original precedence and clipping behaviour.
+-                if name == "protected_figure" && iou < 0.9 {
++                if matches!(name, "protected_figure" | "protected_bibliography") && iou < 0.9 {
+                     continue;
+                 }
+                 let priority_index = priority

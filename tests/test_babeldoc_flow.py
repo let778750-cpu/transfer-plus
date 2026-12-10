@@ -181,6 +181,32 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaises(babeldoc_scanned()):
             self._run()
 
+    def test_reference_only_pages_are_exempt_from_chinese_coverage(self):
+        import pymupdf
+        from unittest.mock import patch
+
+        translated = self.job.parent / "translated.pdf"
+        make_sample_pdf(translated, chinese=True)
+        def add_references(path):
+            with pymupdf.open(path) as doc:
+                for i in range(3):
+                    p = doc.new_page()
+                    p.insert_text((60, 140), f"[{i + 1}] A. Example. An English article title. Journal, 2020.")
+                doc.saveIncr()
+        def identify(model, regions):
+            regions.update({n: [(44, 115, 520, 165)] for n in (1, 2, 3)})
+            return model
+
+        add_references(self.source)
+        add_references(translated)
+        with FakeEngine(translated), patch("rmb.bibliography.protect_bibliography", identify):
+            report = self._run()
+        self.assertEqual(report["status"], "completed")
+        self.assertEqual(report["layoutChecks"]["referenceOnlyPages"], 3)
+        with FakeEngine(self.source), patch("rmb.bibliography.protect_bibliography", identify):
+            with self.assertRaisesRegex(RuntimeError, "translation_missing"):
+                self._run()
+
     def test_report_contract_and_verification(self):
         translated = Path(self.tmp.name) / "translated.pdf"
         make_sample_pdf(translated, chinese=True)
@@ -210,7 +236,8 @@ class PipelineTests(unittest.TestCase):
                 pdf.saveIncr()
         with FakeEngine(translated):
             report = self._run()
-        self.assertEqual(report["layoutChecks"], {"restoredRotatedLabels": 1, "unresolvedRotatedLabels": 0, "restoredFigureRegions": 0})
+        self.assertEqual(report["layoutChecks"], {"restoredRotatedLabels": 1, "unresolvedRotatedLabels": 0, "restoredFigureRegions": 0, "referencePages": 0,
+                                                 "referenceOnlyPages": 0, "restoredReferenceLinks": 0})
         result = self.job / "result.pdf"
         self.assertEqual(report["outputHash"], sha256_file(result))
         with pymupdf.open(result) as pdf:

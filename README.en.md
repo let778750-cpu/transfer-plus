@@ -6,7 +6,7 @@ With a single click of "Translate" in Zotero, Transfer Plus produces a complete 
 
 ## Current release 0.4.6
 
-Figure artwork, including axis labels, legends and internal annotations, stays in its original language. Captions and separately typeset subcaptions are translated. The service checks the rendered artwork and caption anchors in the finished PDF. Each new full translation also checks for lost rotated text. Where source glyphs, position, orientation and rendered pixels agree, the original searchable figure labels are restored to the translated PDF. Conflicting or uncertain labels are reported by page. Nested PDF objects now preserve paint order during parsing, so a header inside a form no longer interrupts buffered body text. Standalone imports and method names can be kept verbatim when their usage in the source confirms their identity. [Acceptance results and scope](docs/ACCEPTANCE.md)
+Figure artwork, including axis labels, legends and internal annotations, stays in its original language. Captions and separately typeset subcaptions are translated. Reference lists stay in the original language. Appendices and acknowledgements following the list remain eligible for translation. The service checks the rendered artwork and caption anchors in the finished PDF. Each new full translation also checks for lost rotated text. Where source glyphs, position, orientation and rendered pixels agree, the original searchable figure labels are restored to the translated PDF. Conflicting or uncertain labels are reported by page. Nested PDF objects now preserve paint order during parsing, so a header inside a form no longer interrupts buffered body text. Standalone imports and method names can be kept verbatim when their usage in the source confirms their identity. [Acceptance results and scope](docs/ACCEPTANCE.md)
 
 Install the 0.4.6 Windows runtime and matching Zotero XPI. Existing translations can be opened offline. To apply the new checks to an earlier translation, right-click the original attachment and choose **Update translation**. [Download 0.4.6](https://github.com/let778750-cpu/transfer-plus/releases/tag/v0.4.6) · [Version history](docs/CHANGELOG.md)
 
@@ -61,7 +61,7 @@ When upgrading, let ongoing translations finish and exit Zotero first. Install i
 - Translations are stored as a "中文对照" (bilingual) child attachment under the item (independently annotatable, synced with your library); when you re-translate after changing settings, superseded old pairs are moved to the trash automatically — annotated ones are kept and reported.
 - Translations are written directly into the Chinese PDF, which reads **side by side** with the original — synchronized or independent scrolling; the toolbar shows the written-text ratio.
 - The **Needs review** menu lists unfinished or preserved regions and locates them on click — nothing is silently hidden.
-- Identity information in references (authors, journal names, DOIs) stays in the original language, while recognizable titles are translated.
+- Bibliographies stay in the original language, including article titles, authors, journal names, dates, DOIs and URLs. Sentences containing in-text citations are translated with their citation markers intact.
 - Uninstalling the plugin stops the local service; all imported translations, annotations and local archives are kept.
 
 ## Privacy

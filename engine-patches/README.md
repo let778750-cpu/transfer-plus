@@ -23,13 +23,14 @@
 |---|---|
 | 官方 Windows wheel 中的扩展 | `1fdb6a254f7881ada4cca83d206f0e82f71526a24f22a449285237ca58ca7c1b` |
 | 0.4.4 通过验收的扩展 | `ab207127c14fd9dbab265facc7ae2ee7c48345df40fe3f5c7d8a469f68001c5f` |
-| 0.4.6 Windows 正式运行包中的扩展 | `f4d1f2f1902eefb3e526f8f883a42073466b42d6125659b29ebe90ce6b6f26a4` |
+| 0.4.6 Windows 正式运行包中的扩展 | `9ed054ef5f242aadc930168e4cc5c0d9932b30e7fe5bed92674779632be3dd49` |
 | 0.4.5 实机测试的扩展 | `e1cf9a31c37f7586907332293677dc7b86bec56f4c92e27e05f3a666bd5fb294` |
 | 0.4.5 Windows 正式运行包中的扩展，由同一源码和补丁重建 | `9771d2140639f8c01466a0e4f7d0ff2fe39140b26f129a6f4241ebbfba7d3d4d` |
 
 也可以独立重建 wheel。请取上游完整提交（含 Cargo.lock），将本仓库中的补丁应用到其根目录，再用 maturin 构建。Windows 环境需预先安装 Python、Rust 和与目标 ABI 匹配的原生编译工具。下面的 PowerShell 命令从本仓库根目录执行，使用单独的上游检出目录。
 
 ```powershell
+$bibliographyPatch = (Resolve-Path 'engine-patches/bibliography.patch').Path
 $figurePatch = (Resolve-Path 'engine-patches/figure-regions.patch').Path
 $formPatch = (Resolve-Path 'engine-patches/form-order.patch').Path
 $sectionPatch = (Resolve-Path 'engine-patches/section-batches.patch').Path
@@ -40,6 +41,7 @@ git -C BabelDOC-build apply $sectionPatch
 git -C BabelDOC-build apply --check $formPatch
 git -C BabelDOC-build apply $formPatch
 git -C BabelDOC-build apply $figurePatch
+git -C BabelDOC-build apply $bibliographyPatch
 Push-Location BabelDOC-build
 try {
     maturin build --locked --release -i python
@@ -53,3 +55,5 @@ try {
 0.4.6 的 [Form 绘制顺序补丁](form-order.patch) 在解析器进入有效 Form XObject 前写出父内容流中已缓冲的字形。嵌套和多次调用同一 Form 的回归在 [原生顺序测试](../tests/test_form_order.py) 中。发布构建采用 Rust 1.100.1、maturin 1.15.0、LLVM-MinGW 20261202（clang 23.1.7）和 CPython 3.12.4。GNU 构建环境须能执行 `python3`，编译 freetype-sys 时需把锁定的 `libz-sys-1.1.31/src/zlib` 纳入 C 头文件搜索路径。
 
 0.4.6 的 [配图保护补丁](figure-regions.patch)接收 Python 版面适配器依据图注、表题、图形及边界确认的图内区域。覆盖字形面积至少 90% 时，保护区域优先于正文与自动生成的备用文本行。表格、正式图注与独立排版的分图说明保持各自的布局。
+
+[书目保护补丁](bibliography.patch)将原页和栏内位置确认的参考文献字形保留在原文层，跳过段落翻译。
