@@ -1,0 +1,13 @@
+diff --git a/rust/parser_core/src/lib.rs b/rust/parser_core/src/lib.rs
+--- a/rust/parser_core/src/lib.rs
++++ b/rust/parser_core/src/lib.rs
+@@ -1352,6 +1352,9 @@
+                                     Object::Stream(stream) => expansion.decode(&self.pdf, target, stream).map_err(|e| e.at_object(id))?,
+                                     _ => std::rc::Rc::new(Vec::new()),
+                                 };
++                                // A child Form appends its glyphs during recursion. Commit the
++                                // preceding parent operations before entering the child scope.
++                                self.flush(&mut buffered, expansion)?;
+                                 expansion.enter_program(target, data.len(), Some(id))?;
+                                 self.charge_clip_output(clips.as_deref(), expansion, Some(id))?;
+                                 for (_, edge) in &self.available_fonts {

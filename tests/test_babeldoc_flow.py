@@ -32,6 +32,13 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(validate_output(src, "该 {{1}} 的值 {{2}} 等于 {{3}}"), "placeholder_changed")
         self.assertEqual(validate_output(src, "该值的描述"), "placeholder_changed")
 
+    def test_short_review_uses_only_complete_unique_printed_lines(self):
+        from rmb.babeldoc_flow import paragraph_issues
+        pages = ["The calibration failed.\nGroup A\nModel-Xg as:", "Group A\nOnly One"]
+        excerpts = ["Model-X<b1>as:", "Group A", "Only One", "calibration failed"]
+        found = paragraph_issues([{"excerpt": s, "reason": "not_translated"} for s in excerpts], pages)
+        self.assertEqual([row["page"] for row in found], [1, None, 2, None])
+
     def test_empty_and_expansion(self):
         self.assertEqual(validate_output("hello", "  "), "empty_translation")
         self.assertEqual(validate_output("hi there", "x" * 900), "unexpected_expansion")
@@ -75,7 +82,8 @@ class FakeEngine:
         result = types.SimpleNamespace(mono_pdf_path=str(self.output_pdf))
 
         layout_mod = types.ModuleType("babeldoc.docvision.base_doclayout")
-        layout_mod.DocLayoutModel = types.SimpleNamespace(load_available=lambda: object())
+        layout_mod.YoloBox = types.SimpleNamespace
+        layout_mod.DocLayoutModel = types.SimpleNamespace(load_available=lambda: types.SimpleNamespace(handle_document=lambda *args: iter(())))
         high = types.ModuleType("babeldoc.format.pdf.high_level")
         def do_translate(monitor, config):
             assert config.no_dual is True
@@ -186,6 +194,28 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue((self.job / "report.json").exists())
         self.assertFalse((self.job / "engine-out").exists())
 
+    def test_archived_hash_and_report_include_the_restored_figure_text(self):
+        import pymupdf
+        from rmb.config import sha256_file
+
+        translated = self.job.parent / "translated.pdf"
+        make_sample_pdf(translated, chinese=True)
+        for path in (self.source, translated):
+            with pymupdf.open(path) as pdf:
+                page = pdf[0]
+                page.draw_line((100, 470), (370, 470))
+                if path == self.source:
+                    origin = pymupdf.Point(140, 477)
+                    page.insert_text(origin, "Trial-A", fontsize=9, morph=(origin, pymupdf.Matrix(35)))
+                pdf.saveIncr()
+        with FakeEngine(translated):
+            report = self._run()
+        self.assertEqual(report["layoutChecks"], {"restoredRotatedLabels": 1, "unresolvedRotatedLabels": 0, "restoredFigureRegions": 0})
+        result = self.job / "result.pdf"
+        self.assertEqual(report["outputHash"], sha256_file(result))
+        with pymupdf.open(result) as pdf:
+            self.assertIn("Trial-A", pdf[0].get_text())
+
     def test_page_count_mismatch_is_rejected(self):
         bad = Path(self.tmp.name) / "bad.pdf"
         make_sample_pdf(bad, pages=2, chinese=True)
@@ -242,6 +272,10 @@ class SubmitPathTests(unittest.TestCase):
     def test_shipped_043_archive_can_open_offline_and_refresh_uses_section_planner(self):
         from rmb.config import config_fingerprint
         self.check_offline_archive_refresh(lambda config: config_fingerprint(config, "babeldoc-guarded-batch-v6"))
+
+    def test_045_archive_can_open_offline_and_explicit_refresh_runs_document_checks(self):
+        from rmb.config import config_fingerprint
+        self.check_offline_archive_refresh(lambda config: config_fingerprint(config, "babeldoc-section-metric-margins-v7"))
 
     def check_offline_archive_refresh(self, previous_fingerprint):
         import hashlib

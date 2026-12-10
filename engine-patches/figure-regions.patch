@@ -1,0 +1,24 @@
+--- a/rust/p2_stages/src/shared/layout_helper.rs
++++ b/rust/p2_stages/src/shared/layout_helper.rs
+@@ -279,6 +279,8 @@
+     "table_text",
+     "wireless_table_cell",
+     "wired_table_cell",
++    // Added by the layout adapter after figure/caption/table arbitration.
++    "protected_figure",
+     "abandon",
+     "title",
+     "abstract",
+@@ -375,6 +377,12 @@
+             let iou = intersection / area;
+             if iou > 0.0 {
+                 let name = layout.class_name.as_deref().unwrap_or_default();
++                // A narrow boundary intersection must not absorb a caption or
++                // part of a word from a neighbouring column. Everything else
++                // retains its original precedence and clipping behaviour.
++                if name == "protected_figure" && iou < 0.9 {
++                    continue;
++                }
+                 let priority_index = priority
+                     .iter()
+                     .position(|entry| *entry == name)

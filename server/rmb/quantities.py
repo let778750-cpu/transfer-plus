@@ -215,3 +215,123 @@ def quantities_preserved(source, output):
             if any((unit, value, other) in target_bounds for other in _BOUNDS if other != bound):
                 return False
     return True
+
+# "N times cheaper" in an explicit price/cost comparison denotes a reciprocal.
+# Only these simple positive multipliers can be converted without choosing an
+# order for a bound or guessing the meaning of a relative saving.
+_CHEAPER = re.compile(r"(?:(?P<neg>not)\s+)?(?:(?P<approx>roughly|about|approximately|around|nearly)\s+)?"
+                      r"(?P<n>[0-9]+(?:\.\d+)?)\s+times\s+cheaper\s+than\s+", re.I)
+_ECONOMIC = re.compile(r"\b(?:price[ds]?|costs?|USD|dollars?|euros?|pounds?)\b|[$£€]", re.I)
+_PRICES = re.compile(r"(?:costs?|priced\s+at|at)\s+(?:US)?\$\s*([0-9]+(?:\.\d+)?)\s+"
+                     r"(?:versus|vs\.?|compared (?:with|to))\s+(?:US)?\$\s*([0-9]+(?:\.\d+)?)", re.I)
+_ZH_DENOM = re.compile(r"(?<!\d)1\s*[/／]\s*([0-9]+(?:\.\d+)?)|([0-9]+(?:\.\d+)?)\s*分之[一1]")
+_CHINESE_NUMS = "零一二三四五六七八九"
+
+
+def _small_integer(n):
+    if n != n.to_integral_value() or not 1 < n < 100:
+        return ""
+    tens, ones = divmod(int(n), 10)
+    return (("" if tens == 1 else _CHINESE_NUMS[tens]) + "十" if tens else "") + (_CHINESE_NUMS[ones] if ones else "")
+
+
+def _cost_comparisons(source):
+    if "cheaper" not in source.lower():
+        return []
+    source = _STYLE_TAG.sub("", unicodedata.normalize("NFKC", source))
+    result = []
+    for m in _CHEAPER.finditer(source):
+        prefix = source[max(0, m.start()-180):m.start()]
+        if (Decimal(m["n"]) <= 1 or not _ECONOMIC.search(prefix)
+                or re.search(r"(?:at least|at most|less than|more than|no more than|no less than|up to|over)\s*$", prefix, re.I)):
+            continue
+        prices = list(_PRICES.finditer(prefix))
+        conflict = False
+        if prices and not re.search(r"[!?;。；]|\.(?:\s|$)", prefix[prices[-1].end():]):
+            first, second = map(Decimal, prices[-1].groups())
+            if first and second:
+                conflict = abs(second / first / Decimal(m["n"]) - 1) > Decimal("0.15")
+        result.append((m, conflict))
+    return result
+
+
+def lower_cost_hint(source):
+    hints = []
+    for m, conflict in _cost_comparisons(source):
+        if not conflict:
+            qualification = ("并非" if m["neg"] else "") + ("约" if m["approx"] else "")
+            hints.append(f"保留这项价格比较的双方：前者的成本{qualification}为后者的1/{m['n']}。")
+    return "".join(hints)
+
+
+def _named_comparator(match):
+    return re.match(r"[A-Z][A-Za-z0-9_+-]*(?:\s+(?:[A-Z][A-Za-z0-9_+-]*|\d+(?:\.\d+)*))*",
+                    match.string[match.end():])
+
+
+def bind_lower_cost(source, output):
+    """Resolve an ambiguous translated multiplier only for the exact named comparator."""
+    if not isinstance(output, str):
+        return output
+    for match, conflict in _cost_comparisons(source):
+        if conflict:
+            continue
+        ref = _named_comparator(match)
+        if not ref:
+            continue
+        comparator = r"\s*".join(re.escape(w) for w in ref[0].split())
+        ratio = re.escape(match["n"])
+        phrase = re.compile(r"(?:其?(?:成本|价格|费用))?(?:并未|并不|并非|不)?比\s*(" + comparator +
+                            r")\s*(?:的成本|的价格)?(?:更?便宜|低了)\s*(?:了)?\s*(?:约|大约|近|将近)?\s*" +
+                            ratio + r"\s*倍")
+        found = list(phrase.finditer(output))
+        if len(found) == 1:
+            hit = found[0]
+            qualifier = ("并非" if match["neg"] else "") + ("约" if match["approx"] else "")
+            fraction = match["n"] + "分之一" if "." not in match["n"] else "1/" + match["n"]
+            repaired = "成本" + qualifier + "为" + hit[1] + "的" + fraction
+            output = output[:hit.start()] + repaired + output[hit.end():]
+    return output
+
+
+def _reciprocal_cost(clause, match):
+    n = Decimal(match["n"])
+    fractions = [f for f in _ZH_DENOM.finditer(clause) if Decimal(f[1] or f[2]) == n]
+    if chinese := _small_integer(n):
+        fractions.extend(re.finditer(chinese + "分之一", clause))
+    for fraction in fractions:
+        left = clause[max(0, fraction.start()-100):fraction.start()]
+        if not re.search(r"成本|开销|价格|费用|售价|代价|花费|价钱|造价|报价|单价", left):
+            continue
+        # When a comparator is printed as a scientific name, keep the
+        # denominator on that side. A Chinese model/algorithm label is valid.
+        if name := _named_comparator(match):
+            aliases = {"Model": "(?:Model|模型)", "Algorithm": "(?:Algorithm|算法)"}
+            ref = r"\s*".join(aliases.get(w, re.escape(w)) for w in name[0].split())
+            if name[0] in ("A", "B"):
+                ref = "(?:" + ref + "|" + ("甲" if name[0] == "A" else "乙") + ")"
+            after_name = r"(?:\s|的|成本|价格|开销|费用|约|大约|仅|左右|为)*$"
+            if not (re.search(ref + after_name, left) or re.search(r"(?:与|相较于|相对于)" + ref + r"\s*(?:相比|而言|比较)", left)):
+                continue
+        if bool(re.search(r"并非|没有|并不是|不是|并不|不等于", left)) != bool(match["neg"]):
+            continue
+        if match["approx"] and not re.search(r"约|大致|近似|接近|将近|差不多", left):
+            continue
+        # A decrease by 1/N is different from a total cost of 1/N.
+        if re.search(r"(?:降低|下降|减少|节省|节约|低了)[^，,；;。]{0,24}$", left):
+            continue
+        return True
+    return False
+
+
+def lower_cost_problem(source, output):
+    for match, conflict in _cost_comparisons(source):
+        if conflict:
+            return "source_cost_ratio_conflict"
+        clauses = re.split(r"[。！？；;!?]", _STYLE_TAG.sub("", unicodedata.normalize("NFKC", output)))
+        if any(re.search(r"(?:便宜|廉价|低了|低出|便宜了|降低了|减少了)\s*(?:约|近|大约|大致|将近)?"
+                         r"\s*(?:[0-9.]+|[一二两三四五六七八九十百]+)\s*倍", c) for c in clauses):
+            return "cost_ratio_changed"
+        if not any(_reciprocal_cost(clause, match) for clause in clauses):
+            return "cost_ratio_changed"
+    return None

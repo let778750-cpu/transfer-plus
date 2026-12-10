@@ -6,7 +6,15 @@ export function readableReference(value:any){
   return text.replace(/\{\s*v\s*\d+\s*\}/g,'〔公式或标记见原文〕').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');
 }
 const labels:Record<string,string>={
+  figure_artwork_review:'配图显示待核对',figure_pixels_changed:'配图局部与原图不同',figure_coordinates_changed:'配图位置待核对',
+  figure_caption_review:'图注的译文或位置待核对',figure_caption_no_text:'原页图注缺少可提取文字',caption_number_changed:'图注编号变化',caption_text_missing:'图注缺少译文',
+  caption_panel_changed:'分图编号或说明不对应',caption_citation_changed:'图注中的文献来源不对应',
+  variable_role_changed:'变量与说明对象不对应',source_cost_ratio_conflict:'原文价格与倍数关系待核对',
+  cost_ratio_changed:'成本倍数待核对',
+  unit_across_pages:'跨页计量单位待核对',
   metric_score_changed:'PDF 中的指标数值待核对',
+  rotated_label_review:'旋转文字待核对',rotated_label_unlocated:'旋转文字位置待核对',
+  rotated_label_conflict:'旋转文字与现有内容的位置冲突',rotated_label_unverified:'旋转文字的显示待核对',
   identifier_changed:'网址或分词标记变化',
   paragraph_kept_original:'本段保留原文',placeholder_changed:'公式或格式标记变化',
   quantity_changed:'数值、单位或比较方向待核对',not_translated:'未得到中文译文',prompt_echo:'接口返回了翻译指令',

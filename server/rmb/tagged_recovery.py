@@ -164,8 +164,56 @@ def _recover_style(source, request):
     return "".join(pieces)
 
 
-def recover_tagged_prose(source, request):
+_WRAPPED_WORD = re.compile(r"(?<![A-Za-z0-9_-])([A-Za-z]{2,})- +([a-z]+)(?![A-Za-z0-9_-])")
+
+
+def _confirmed_line_wraps(source, pages):
+    """Only repair a split word printed at a real line end and attested whole."""
+    def join(match):
+        stem, suffix = match.groups()
+        word = stem + suffix
+        # A mathematical standalone letter must not be discarded just because
+        # it follows a dash. Check both pieces against the printed document.
+        split = re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(stem) +
+                           r"-[^\S\r\n]*\r?\n[^\S\r\n]*" + re.escape(suffix) + r"(?![A-Za-z0-9_-])")
+        whole = re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(word) + r"(?![A-Za-z0-9_-])", re.I)
+        if any(split.search(page) for page in pages) and any(whole.search(page) for page in pages):
+            return word
+        return match.group()
+
+    return _WRAPPED_WORD.sub(join, source) if pages else source
+
+
+def cross_page_unit(source, pages):
+    """Locate a measured unit split by pagination, without guessing its translation."""
+    plain = PLACEHOLDER.sub("", source).rstrip()
+    if not re.search(r"\b\d+(?:\.\d+)?\s+percentage$", plain, re.I):
+        return None
+    # The print order of a two-column page is not always the reading order.
+    # Require an independently matching line ending and the next page's first
+    # body line, allowing only repeated running heads and page numbers.
+    anchors = plain.split()[-4:]
+    suffix = re.compile(r"(?<!\w)" + r"\s+".join(re.escape(w) for w in anchors) + r"$")
+    hits = []
+    for i in range(len(pages) - 1):
+        lines = [x.strip() for x in pages[i].splitlines() if x.strip()]
+        if not any(suffix.search(line) for line in lines):
+            continue
+        heads = set(lines[:6])
+        following = [x.strip() for x in pages[i + 1].splitlines() if x.strip()]
+        for line in following[:8]:
+            if line in heads or re.fullmatch(r"(?:Page\s+)?\d+(?:\s*(?:of|/)\s*\d+)?", line, re.I):
+                continue
+            if re.match(r"points?\s+(?:above|below|higher|lower|ahead|behind|more|less|over)\b", line, re.I):
+                hits.append({"page": i + 1, "endPage": i + 2, "reason": "unit_across_pages",
+                             "excerpt": " ".join(anchors) + " / " + line[:84]})
+            break
+    return hits[0] if len(hits) == 1 else None
+
+
+def recover_tagged_prose(source, request, source_pages=()):
     """Recover long prose whose ordinary translations lost protected markup."""
+    source = _confirmed_line_wraps(source, source_pages)
     prose = PLACEHOLDER.sub(" ", source)
     if len(_WORD.findall(prose)) < 12 or re.search(r'["\']\s*[, :]+\s*["\']', prose):
         return None

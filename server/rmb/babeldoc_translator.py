@@ -9,10 +9,13 @@ import threading
 import time
 
 from .config import ENGINE_PROMPT_VERSION
+from .caption_relations import bind_citation_groups, bind_variable_roles, relation_hint, relation_problem
+from .captions import caption_head, caption_problem, outcome_panel
 from .identifiers import SourceIdentifiers, encode_identifiers, restore_identifiers
-from .quantities import comparison_margins, has_twofold_cost, margins_preserved, quantities_preserved, twofold_cost_preserved
+from .quantities import (bind_lower_cost, comparison_margins, has_twofold_cost, lower_cost_hint, lower_cost_problem,
+                         margins_preserved, quantities_preserved, twofold_cost_preserved)
 from .translator import ModelQuotaExceeded
-from .tagged_recovery import PLACEHOLDER, recover_tagged_prose
+from .tagged_recovery import PLACEHOLDER, cross_page_unit, recover_tagged_prose
 
 BATCH_INPUT = "\n## Here is the input:\n\n"
 SINGLE_INPUT = "\nNow translate the following text:\n\n"
@@ -68,13 +71,25 @@ def restore_styled_decimal(source, output):
     return output
 
 
+def restore_output(source, output, bindings):
+    output = restore_identifiers(output, bindings)
+    output = bind_citation_groups(source, restore_styled_decimal(source, output))
+    return bind_lower_cost(source, bind_variable_roles(source, output))
+
+
 def validate_output(source, output):
     if not isinstance(output, str) or not output.strip():
         return "empty_translation"
+    if any(hint in output for hint in ("保留这项价格比较的双方", "原句的角色是", "原文后一句的来源关系是",
+                                       "分图短标题仅描述", "将图注完整译为中文", "每个分图的指标、数值")):
+        return "prompt_echo"
     if Counter(PLACEHOLDER.findall(source)) != Counter(PLACEHOLDER.findall(output)):
         return "placeholder_changed"
     if literal_only(source):
         return None if source.strip() == output.strip() else "identifier_changed"
+    problem = caption_problem(source, output) or relation_problem(source, output) or lower_cost_problem(source, output)
+    if problem:
+        return problem
     if not quantities_preserved(source, output):
         return "quantity_changed"
     if not margins_preserved(source, output):
@@ -146,7 +161,7 @@ def checked_batch(sources, raw, bindings=None):
         if type(index) is not int or not 0 <= index < len(sources):
             continue
         names = bindings[index] if bindings else {}
-        value = restore_styled_decimal(sources[index], restore_identifiers(row.get("output"), names))
+        value = restore_output(sources[index], row.get("output"), names)
         if index in outputs or validate_output(sources[index], value):
             value = None
         outputs[index] = value
@@ -159,8 +174,9 @@ def checked_batch(sources, raw, bindings=None):
     return json.dumps(normalized, ensure_ascii=False), missing
 
 
-def make_translator(config, secret, check=lambda: None, source_pages=()):
-    identifiers = SourceIdentifiers(source_pages)
+def make_translator(config, secret, check=lambda: None, source_pages=(), source_links=()):
+    source_pages = tuple(source_pages)
+    identifiers = SourceIdentifiers(source_pages, source_links)
     from babeldoc.translator.translator import BaseTranslator
     from openai import OpenAI
 
@@ -241,6 +257,8 @@ def make_translator(config, secret, check=lambda: None, source_pages=()):
             system = ("按用户给定的段落 ID 返回 JSON 数组，每项仅含 id 和 output。"
                       if batch else "按用户指示翻译为简体中文，仅返回译文本身。")
             system += "保持原意、术语、否定、比较方向和不确定性。逐段保留数值与单位的对应关系、公式占位符及格式标记。"
+            if "⟦" in prompt:
+                system += "逐字保留 ⟦ ⟧ 内标识符及其下划线。"
             if has_twofold_cost(prompt):
                 system += ("遇到明确表示总成本为两倍的比较，写成“甲的成本是乙的两倍”。"
                            "甲和乙用原句中的对象，保留否定、约数和上下限。区别总成本与增量。")
@@ -250,6 +268,20 @@ def make_translator(config, secret, check=lambda: None, source_pages=()):
             if optimization_incumbent(prompt):
                 system += ("在求解器、试验或超参数优化语境中，incumbent 是迄今找到的最优可行解或当前最优配置。"
                            "incumbent improvement 指找到更优解，incumbent trace 指当前最优值随试验进程的变化。")
+            if batch:
+                items_to_check = batch_sources(prompt)
+            else:
+                items_to_check = [prompt.rpartition(SINGLE_INPUT)[2] if SINGLE_INPUT in prompt else prompt]
+            hints = [(f"仅用于 id={i} 的段落。" if batch else "") + hint
+                     for i, s in enumerate(items_to_check) if (hint := relation_hint(s) + lower_cost_hint(s))]
+            if hints:
+                system += "\n" + "\n".join(dict.fromkeys(hints))
+            if any(outcome_panel(s) for s in items_to_check):
+                system += ("分图短标题仅描述胜负或成败时，使用中性的“胜出情况”等表述。"
+                           "原文未写明的次数、比例或百分比均不可补入标题。")
+            if any(caption_head(s) for s in items_to_check):
+                system += ("将图注完整译为中文，图号写作“图”加原编号。保留分图字母、范围、图例含义和引文；"
+                           "每个分图的指标、数值、单位和条件必须对应原分图。")
             if self.glossary:
                 system += "术语对照：" + self.glossary
             if corrective:
@@ -298,16 +330,15 @@ def make_translator(config, secret, check=lambda: None, source_pages=()):
             if not batch and (literal_only(source) or source.strip() in bindings.values()):
                 return source
             request_prompt = prompt
-            instruction = "Keep every identifier inside ⟦ ⟧ verbatim, including the underscores.\n"
             if batch and any(bindings):
                 prefix, marker, body = prompt.rpartition(BATCH_INPUT)
                 items = json.loads(body)
                 for item, names in zip(items, bindings):
                     item["input"] = encode_identifiers(item["input"], names)
-                request_prompt = instruction + prefix + marker + json.dumps(items, ensure_ascii=False)
+                request_prompt = prefix + marker + json.dumps(items, ensure_ascii=False)
             elif not batch and bindings:
                 prefix = prompt.partition(SINGLE_INPUT)[0] + SINGLE_INPUT if llm and SINGLE_INPUT in prompt else ""
-                request_prompt = instruction + prefix + encode_identifiers(source, bindings)
+                request_prompt = prefix + encode_identifiers(source, bindings)
             partial_key = None
             if batch and use_cache:
                 partial_key = "rmb-partial:" + hashlib.sha256(prompt.encode()).hexdigest()
@@ -318,7 +349,7 @@ def make_translator(config, secret, check=lambda: None, source_pages=()):
                         cached, missing = checked_batch(sources, cached, bindings)
                         valid = missing == 0
                     else:
-                        cached = restore_styled_decimal(source, restore_identifiers(cached, bindings))
+                        cached = restore_output(source, cached, bindings)
                         valid = not validate_output(source, cached) and (not llm or cached != prompt)
                     if valid:
                         with self.lock:
@@ -342,25 +373,26 @@ def make_translator(config, secret, check=lambda: None, source_pages=()):
                         self.cache.set(partial_key, json.dumps(successes, ensure_ascii=False))
                     return output
             else:
-                output = restore_styled_decimal(source, restore_identifiers(raw, bindings))
+                output = restore_output(source, raw, bindings)
                 problem = "prompt_echo" if llm and raw in (prompt, request_prompt) else validate_output(source, output)
                 if problem:
                     retried = self._request(request_prompt, False, corrective=True)
-                    output = restore_styled_decimal(source, restore_identifiers(retried, bindings))
+                    output = restore_output(source, retried, bindings)
                     self.check_active()
                     problem = "prompt_echo" if llm and retried in (prompt, request_prompt) else validate_output(source, output)
                 if problem == "placeholder_changed":
-                    recovered = recover_tagged_prose(source, self._request_recovery)
+                    recovered = recover_tagged_prose(source, self._request_recovery, source_pages)
                     self.check_active()
                     if recovered is not None:
-                        recovered = restore_styled_decimal(source, restore_identifiers(recovered, bindings))
+                        recovered = restore_output(source, recovered, bindings)
                         if not validate_output(source, recovered):
                             with self.lock:
                                 self.metrics["structuredRecoveries"] += 1
                             output, problem = recovered, None
                 if problem:
+                    unit = cross_page_unit(source, source_pages) if problem == "quantity_changed" else None
                     with self.lock:
-                        self.kept_original.append({"reason": problem, "excerpt": source[:80]})
+                        self.kept_original.append(unit or {"reason": problem, "excerpt": source[:80]})
                     return source
             if use_cache:
                 self.cache.set(prompt, output)

@@ -4,11 +4,11 @@
 
 With a single click of "Translate" in Zotero, Transfer Plus produces a complete bilingual companion PDF that preserves the original layout and mathematical formulas: your paper is **never uploaded to any cloud parsing service** — BabelDOC 0.7.1 performs layout and typesetting locally, and only the text to be translated is sent to the LLM API you configure.
 
-## Current release 0.4.5
+## Current release 0.4.6
 
-Use the 0.4.5 Zotero plugin with the matching Windows runtime. Paragraphs are batched by section and column. Formulas, captions and tables use smaller batches. Chinese sentences can be reordered, split and wrapped around inline math. For supported legacy radicals, the engine moves the fraction, equals sign and adjacent decimal together. Identifiers confirmed in the source PDF can move as a unit. Translation checks distinguish twice the total cost from an increase. Existing PDFs remain available offline. Choose **Update translation** from the original attachment’s context menu to translate it again. [Full-document timings and accuracy checks](docs/ACCEPTANCE.md)
+Figure artwork, including axis labels, legends and internal annotations, stays in its original language. Captions and separately typeset subcaptions are translated. The service checks the rendered artwork and caption anchors in the finished PDF. Each new full translation also checks for lost rotated text. Where source glyphs, position, orientation and rendered pixels agree, the original searchable figure labels are restored to the translated PDF. Conflicting or uncertain labels are reported by page. Nested PDF objects now preserve paint order during parsing, so a header inside a form no longer interrupts buffered body text. Standalone imports and method names can be kept verbatim when their usage in the source confirms their identity. [Acceptance results and scope](docs/ACCEPTANCE.md)
 
-**[Download 0.4.5](https://github.com/let778750-cpu/transfer-plus/releases/tag/v0.4.5)**. Windows users need both the runtime ZIP and the Zotero XPI for this version. Users upgrading from 0.4.2 also need to upgrade their local runtime. [Version history](docs/CHANGELOG.md)
+Install the 0.4.6 Windows runtime and matching Zotero XPI. Existing translations can be opened offline. To apply the new checks to an earlier translation, right-click the original attachment and choose **Update translation**. [Download 0.4.6](https://github.com/let778750-cpu/transfer-plus/releases/tag/v0.4.6) · [Version history](docs/CHANGELOG.md)
 
 ## Demo
 
